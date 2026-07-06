@@ -30,6 +30,8 @@ build/
 local.properties
 *.iml
 *.hprof
+*.apk
+.ci-artifacts/
 .cxx/
 *.keystore
 !debug.keystore
