@@ -3,8 +3,8 @@
 `LinXApple` is the standalone native SwiftUI iOS app in this repository. It is
 separate from the React Native `LinXMobile` app at the repository root.
 
-The app provides native OIDC login, Pod-backed chat history, and a LinX runtime
-chat experience.
+The app provides native OIDC login, Pod-backed chat history, a LinX runtime
+chat experience, and capability-gated durable file/photo capture.
 
 ## Project Layout
 
@@ -55,6 +55,7 @@ Important files:
 - `LinXAppleApp.swift`
 - `RootView.swift`
 - `DomainModels.swift`
+- `CaptureDomainModels.swift`
 - `AppConstants.swift`
 - `LinxDate.swift`
 - `UIApplication+TopController.swift`
@@ -80,6 +81,8 @@ SwiftUI screens and chat state orchestration.
 Important files:
 
 - `ChatExperienceModel.swift`
+- `CaptureQueueModel.swift`
+- `CaptureAccessoryBar.swift`
 - `ChatScene.swift`
 - `LoginView.swift`
 - `ThreadListView.swift`
@@ -99,6 +102,7 @@ Important files:
 - `PodBootstrapper.swift`
 - `PodStoragePaths.swift`
 - `PodSPARQLTypes.swift`
+- `CaptureOutboxStore.swift`
 
 ### Runtime
 
@@ -108,6 +112,7 @@ Important files:
 
 - `LinxModelCatalogClient.swift`
 - `LinxOpenAIChatService.swift`
+- `LinxCaptureAPIClient.swift`
 
 ## Runtime Flow
 
@@ -124,6 +129,35 @@ LinXAppleApp
 --> LinxOpenAIChatService stream reply
 --> ChatExperienceModel patches assistant response into the Pod
 ```
+
+## Durable Capture Flow
+
+The `Store` accessory above the message composer accepts Files and Photos. It
+is separate from chat attachments: selecting a file creates durable Personal
+Linked Context instead of inserting file contents into a prompt.
+
+```text
+Files / Photos picker
+--> validate at most 5 items and 25 MiB per item
+--> copy into Application Support/CaptureOutbox/<WebID hash>/<capture UUID>
+--> apply complete-until-first-authentication file protection
+--> calculate streaming SHA-256
+--> GET /v1/captures/capabilities
+--> POST /v1/captures/plans with an idempotency key
+--> PUT raw content with digest and a second idempotency key
+--> show the source/candidate/event receipt
+--> remove the protected local payload after commit
+```
+
+Pending items survive app termination and are isolated by a SHA-256 WebID
+directory. Active uploads are serialized. Network/`408`/`425`/`429`/`5xx`
+failures remain retryable; an expired plan is automatically replaced once.
+
+The iOS app never builds Capture RDF or final Pod storage paths. Runtime and
+the published models/drizzle-solid/xpod layers own those semantics. The entry
+stays disabled when `/v1/captures/capabilities` is absent, with no direct-Turtle
+fallback. See [`docs/mobile-capture-api.md`](../../../docs/mobile-capture-api.md)
+for the server contract and release smoke.
 
 ## Authentication Flow
 
@@ -186,6 +220,9 @@ Existing tests cover:
 - SPARQL literal escaping
 - PKCE authorization request construction
 - launch-to-login UI behavior
+- capture API headers, idempotency, and authentication refresh
+- protected outbox hashing, size validation, and WebID isolation
+- capture queue commit cleanup and explicit retry
 
 ## Release Workflow
 
@@ -365,8 +402,8 @@ CONFIRM=1 ./scripts/release-ios.sh clean
 
 ## Development Notes
 
-- Keep UI views lightweight and move workflow logic into `ChatExperienceModel`
-  or focused service types.
+- Keep UI views lightweight and move workflow logic into `ChatExperienceModel`,
+  `CaptureQueueModel`, or focused service types.
 - Keep auth and token handling in `Auth`.
 - Keep SPARQL and Pod storage details in `PodData`.
 - Keep runtime API calls in `Runtime`.

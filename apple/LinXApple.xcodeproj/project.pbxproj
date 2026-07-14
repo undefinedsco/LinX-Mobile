@@ -19,12 +19,17 @@
 		58A614B37DBE02969A1F6346 /* LinxRuntimeTargetResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABFBF2E066F5D2CA33B23B91 /* LinxRuntimeTargetResolver.swift */; };
 		592CEE93773B7282B2C01D50 /* ChatLocalCacheStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D0B31BF6571646A33C389FC /* ChatLocalCacheStore.swift */; };
 		5D781AA2D354AD8AC8F89C38 /* JWTUtilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0F0564592561E6695E1185C /* JWTUtilities.swift */; };
+		5EA657F764974A7C4628E93D /* CaptureDomainModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0AD3C8F155884C63983320F /* CaptureDomainModels.swift */; };
 		60099EBD8E5EEF55130E51B6 /* LinxSharedContract.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4CDDBD4A2096E8B2A1E571D /* LinxSharedContract.swift */; };
 		6D25A62B85953B90A844F2BA /* KeychainSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9FA4264569D40F354DB2DBD /* KeychainSessionStore.swift */; };
 		7144AAEE52FEA628500D2E2F /* ChatExperienceModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 737B61D3893CF582784DB6BD /* ChatExperienceModel.swift */; };
+		715D4E6463D4FF65A1057A8C /* CaptureQueueModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92FA0D6D342E98E447ADF7A7 /* CaptureQueueModel.swift */; };
 		78343D53554AF5FD582876A7 /* AppAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 20106F1F2CF673CB85D7505B /* AppAuth */; };
 		7DE77E6ED13B433AA2D53DB4 /* ThreadListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7D0FB80BB16FF9720D7468E /* ThreadListView.swift */; };
+		81FAB1B2922D33A58718E8D9 /* CaptureOutboxStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42BD9E55A4AF0BF586A421CD /* CaptureOutboxStore.swift */; };
+		88782CCC8C81CB1C9DB0FA8B /* LinxCaptureAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCC6A202A41D8C6A3D8C11C7 /* LinxCaptureAPIClient.swift */; };
 		910E4C47834BFE3D2E027BD9 /* AppConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17AD65DADA0DA82A8074FD63 /* AppConstants.swift */; };
+		9E01CC63ED47F6D2978C2AF5 /* CaptureAccessoryBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84799C285D26FD9C1C4CD9C2 /* CaptureAccessoryBar.swift */; };
 		A8FBB36EB0C47694027D136D /* DomainModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 305879D2560EBEF23B4DBB2C /* DomainModels.swift */; };
 		AA1AB73955B9EA3864DC52BD /* MarkdownView in Frameworks */ = {isa = PBXBuildFile; productRef = 5398844C9BBC52B31B328233 /* MarkdownView */; };
 		B286A9503064803D8B99F311 /* AuthSessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3812D8E3FF330679B2F7D602 /* AuthSessionController.swift */; };
@@ -36,6 +41,7 @@
 		D694CE789F763D924B784FCA /* LinxDate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 277B37722CE6C4A8D6AC6E12 /* LinxDate.swift */; };
 		D6B8DC3DAD8E4B3205765A32 /* LinxModelCatalogClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BE6F3C448CE1BB4D2D99D0C /* LinxModelCatalogClient.swift */; };
 		D77450385BCEDBE1ECAC9614 /* LinxOpenAIChatService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C700B949FC45C6F9D8FA371 /* LinxOpenAIChatService.swift */; };
+		DB5E4A48B42684D3CCDA211B /* CaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E135D6B8824347EE5D128259 /* CaptureTests.swift */; };
 		DD0DDE0C11902E7FC05B5873 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 289EC38AAECCF419FF317ACC /* Assets.xcassets */; };
 		E38CF2D6C350B34C6E5C8DAB /* ChatScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18191DD2781629399F84F4D /* ChatScene.swift */; };
 		EA0B77B5420D97F5878E803D /* AssistantMarkdownBubble.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE25543DA49144809E4F4C44 /* AssistantMarkdownBubble.swift */; };
@@ -77,13 +83,16 @@
 		3812D8E3FF330679B2F7D602 /* AuthSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthSessionController.swift; sourceTree = "<group>"; };
 		3C700B949FC45C6F9D8FA371 /* LinxOpenAIChatService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinxOpenAIChatService.swift; sourceTree = "<group>"; };
 		3EF912173B30C7A37142233E /* PKCECoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PKCECoordinator.swift; sourceTree = "<group>"; };
+		42BD9E55A4AF0BF586A421CD /* CaptureOutboxStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureOutboxStore.swift; sourceTree = "<group>"; };
 		4D0B31BF6571646A33C389FC /* ChatLocalCacheStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatLocalCacheStore.swift; sourceTree = "<group>"; };
 		62453068EE5975D9C9E12368 /* PodStoragePaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodStoragePaths.swift; sourceTree = "<group>"; };
 		6D9876092D2D34C13A325B3D /* OIDCDiscoveryClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OIDCDiscoveryClient.swift; sourceTree = "<group>"; };
 		737B61D3893CF582784DB6BD /* ChatExperienceModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatExperienceModel.swift; sourceTree = "<group>"; };
 		7BE6F3C448CE1BB4D2D99D0C /* LinxModelCatalogClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinxModelCatalogClient.swift; sourceTree = "<group>"; };
+		84799C285D26FD9C1C4CD9C2 /* CaptureAccessoryBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureAccessoryBar.swift; sourceTree = "<group>"; };
 		89F13ED95C3CD4558299934E /* LinxDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinxDiagnostics.swift; sourceTree = "<group>"; };
 		8D26D8E4AC4C548D2B7304F3 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		92FA0D6D342E98E447ADF7A7 /* CaptureQueueModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureQueueModel.swift; sourceTree = "<group>"; };
 		9625A6A158082D2CFC252624 /* PodChatRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodChatRepository.swift; sourceTree = "<group>"; };
 		96C50DC535B7EF00B9A720E7 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
 		A0F0564592561E6695E1185C /* JWTUtilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JWTUtilities.swift; sourceTree = "<group>"; };
@@ -91,6 +100,7 @@
 		A1E161939EF69E2A2E0360EF /* PodSPARQLTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodSPARQLTypes.swift; sourceTree = "<group>"; };
 		A695E84B62B808B522B9C68E /* DynamicClientRegistrar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicClientRegistrar.swift; sourceTree = "<group>"; };
 		ABFBF2E066F5D2CA33B23B91 /* LinxRuntimeTargetResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinxRuntimeTargetResolver.swift; sourceTree = "<group>"; };
+		B0AD3C8F155884C63983320F /* CaptureDomainModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureDomainModels.swift; sourceTree = "<group>"; };
 		B171552B3CC9913F90E769B2 /* AuthAndPodTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthAndPodTests.swift; sourceTree = "<group>"; };
 		B7D0FB80BB16FF9720D7468E /* ThreadListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadListView.swift; sourceTree = "<group>"; };
 		B7ED1E7ADD524FF7576F1117 /* PodBootstrapMarkerStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodBootstrapMarkerStore.swift; sourceTree = "<group>"; };
@@ -98,8 +108,10 @@
 		CE25543DA49144809E4F4C44 /* AssistantMarkdownBubble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantMarkdownBubble.swift; sourceTree = "<group>"; };
 		CE6414DBD3B7A4329F8AC666 /* LinXAppleApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinXAppleApp.swift; sourceTree = "<group>"; };
 		D9FA4264569D40F354DB2DBD /* KeychainSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainSessionStore.swift; sourceTree = "<group>"; };
+		E135D6B8824347EE5D128259 /* CaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureTests.swift; sourceTree = "<group>"; };
 		E4C93AD1857125B191BB0FFB /* PodBootstrapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodBootstrapper.swift; sourceTree = "<group>"; };
 		E4CDDBD4A2096E8B2A1E571D /* LinxSharedContract.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinxSharedContract.swift; sourceTree = "<group>"; };
+		FCC6A202A41D8C6A3D8C11C7 /* LinxCaptureAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinxCaptureAPIClient.swift; sourceTree = "<group>"; };
 		FD1BBB5D9C7C55051A4E4CF5 /* ExyteMessageAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExyteMessageAdapter.swift; sourceTree = "<group>"; };
 		FDAC13C039B8F5F063D2D224 /* LinXAppleTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LinXAppleTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -129,6 +141,7 @@
 		007859F08F3ABA6B6A76E7CB /* Runtime */ = {
 			isa = PBXGroup;
 			children = (
+				FCC6A202A41D8C6A3D8C11C7 /* LinxCaptureAPIClient.swift */,
 				7BE6F3C448CE1BB4D2D99D0C /* LinxModelCatalogClient.swift */,
 				3C700B949FC45C6F9D8FA371 /* LinxOpenAIChatService.swift */,
 			);
@@ -171,6 +184,7 @@
 		73BF4801BE4A77A852E12A0E /* PodData */ = {
 			isa = PBXGroup;
 			children = (
+				42BD9E55A4AF0BF586A421CD /* CaptureOutboxStore.swift */,
 				4D0B31BF6571646A33C389FC /* ChatLocalCacheStore.swift */,
 				B7ED1E7ADD524FF7576F1117 /* PodBootstrapMarkerStore.swift */,
 				E4C93AD1857125B191BB0FFB /* PodBootstrapper.swift */,
@@ -214,6 +228,7 @@
 			isa = PBXGroup;
 			children = (
 				B171552B3CC9913F90E769B2 /* AuthAndPodTests.swift */,
+				E135D6B8824347EE5D128259 /* CaptureTests.swift */,
 			);
 			path = LinXAppleTests;
 			sourceTree = "<group>";
@@ -222,6 +237,8 @@
 			isa = PBXGroup;
 			children = (
 				CE25543DA49144809E4F4C44 /* AssistantMarkdownBubble.swift */,
+				84799C285D26FD9C1C4CD9C2 /* CaptureAccessoryBar.swift */,
+				92FA0D6D342E98E447ADF7A7 /* CaptureQueueModel.swift */,
 				737B61D3893CF582784DB6BD /* ChatExperienceModel.swift */,
 				A18191DD2781629399F84F4D /* ChatScene.swift */,
 				FD1BBB5D9C7C55051A4E4CF5 /* ExyteMessageAdapter.swift */,
@@ -245,6 +262,7 @@
 			isa = PBXGroup;
 			children = (
 				17AD65DADA0DA82A8074FD63 /* AppConstants.swift */,
+				B0AD3C8F155884C63983320F /* CaptureDomainModels.swift */,
 				305879D2560EBEF23B4DBB2C /* DomainModels.swift */,
 				CE6414DBD3B7A4329F8AC666 /* LinXAppleApp.swift */,
 				277B37722CE6C4A8D6AC6E12 /* LinxDate.swift */,
@@ -406,6 +424,10 @@
 				910E4C47834BFE3D2E027BD9 /* AppConstants.swift in Sources */,
 				EA0B77B5420D97F5878E803D /* AssistantMarkdownBubble.swift in Sources */,
 				B286A9503064803D8B99F311 /* AuthSessionController.swift in Sources */,
+				9E01CC63ED47F6D2978C2AF5 /* CaptureAccessoryBar.swift in Sources */,
+				5EA657F764974A7C4628E93D /* CaptureDomainModels.swift in Sources */,
+				81FAB1B2922D33A58718E8D9 /* CaptureOutboxStore.swift in Sources */,
+				715D4E6463D4FF65A1057A8C /* CaptureQueueModel.swift in Sources */,
 				7144AAEE52FEA628500D2E2F /* ChatExperienceModel.swift in Sources */,
 				592CEE93773B7282B2C01D50 /* ChatLocalCacheStore.swift in Sources */,
 				E38CF2D6C350B34C6E5C8DAB /* ChatScene.swift in Sources */,
@@ -415,6 +437,7 @@
 				5D781AA2D354AD8AC8F89C38 /* JWTUtilities.swift in Sources */,
 				6D25A62B85953B90A844F2BA /* KeychainSessionStore.swift in Sources */,
 				32205F0C4B4FB77361589212 /* LinXAppleApp.swift in Sources */,
+				88782CCC8C81CB1C9DB0FA8B /* LinxCaptureAPIClient.swift in Sources */,
 				D694CE789F763D924B784FCA /* LinxDate.swift in Sources */,
 				F31917675C9019EF867D04FB /* LinxDiagnostics.swift in Sources */,
 				D6B8DC3DAD8E4B3205765A32 /* LinxModelCatalogClient.swift in Sources */,
@@ -450,6 +473,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2F7355E3DE4AD1D06C66A897 /* AuthAndPodTests.swift in Sources */,
+				DB5E4A48B42684D3CCDA211B /* CaptureTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

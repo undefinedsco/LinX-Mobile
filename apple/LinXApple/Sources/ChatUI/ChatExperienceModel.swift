@@ -118,6 +118,25 @@ final class ChatExperienceModel: ObservableObject {
         authController.session?.webID
     }
 
+    var captureContext: LinxCaptureContext {
+        guard let webID = currentWebID,
+              let baseURL = try? PodStoragePaths.podBaseURL(forWebID: webID)
+        else {
+            return LinxCaptureContext(chatURI: nil, threadURI: nil)
+        }
+
+        return LinxCaptureContext(
+            chatURI: PodStoragePaths.chatURI(baseURL: baseURL, chatID: AppConstants.defaultChatID),
+            threadURI: selectedThread.map {
+                PodStoragePaths.threadURI(
+                    baseURL: baseURL,
+                    chatID: AppConstants.defaultChatID,
+                    threadID: $0.id
+                )
+            }
+        )
+    }
+
     var isBootstrapping: Bool {
         bootstrapState == .running
     }

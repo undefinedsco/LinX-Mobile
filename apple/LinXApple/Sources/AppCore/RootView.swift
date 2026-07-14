@@ -3,6 +3,7 @@ import SwiftUI
 struct RootView: View {
     @ObservedObject var authController: AuthSessionController
     @ObservedObject var chatModel: ChatExperienceModel
+    @ObservedObject var captureModel: CaptureQueueModel
 
     var body: some View {
         Group {
@@ -19,6 +20,7 @@ struct RootView: View {
                     onLogin: {
                         Task {
                             chatModel.resetForLogout()
+                            captureModel.resetForLogout()
                             await authController.login()
                         }
                     }
@@ -30,14 +32,18 @@ struct RootView: View {
                     onLogin: {}
                 )
             case .authenticated:
-                ChatScene(viewModel: chatModel) {
+                ChatScene(viewModel: chatModel, captureModel: captureModel) {
                     chatModel.resetForLogout()
+                    captureModel.resetForLogout()
                     authController.logout()
                 }
                 .task {
                     if chatModel.needsBootstrap {
                         await chatModel.bootstrapIfNeeded()
                     }
+                }
+                .task {
+                    await captureModel.activate()
                 }
                 .overlay {
                     if chatModel.isBootstrapping {

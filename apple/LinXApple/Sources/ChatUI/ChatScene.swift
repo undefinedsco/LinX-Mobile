@@ -1,12 +1,20 @@
+import CoreTransferable
 import ExyteChat
+import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ChatScene: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
 
     @ObservedObject var viewModel: ChatExperienceModel
+    @ObservedObject var captureModel: CaptureQueueModel
     let onLogout: () -> Void
     @State private var draftText = ""
+    @State private var isFileImporterPresented = false
+    @State private var isPhotoPickerPresented = false
+    @State private var selectedPhotoItems: [PhotosPickerItem] = []
 
     private var navigationTitle: String {
         viewModel.selectedThread?.title ?? "LinX"
@@ -45,10 +53,18 @@ struct ChatScene: View {
             }
         }
         .betweenListAndInputViewBuilder {
-            LinxSendingStatusBar(
-                isVisible: viewModel.isSending,
-                onCancel: viewModel.cancelSend
-            )
+            VStack(spacing: 0) {
+                LinxSendingStatusBar(
+                    isVisible: viewModel.isSending,
+                    onCancel: viewModel.cancelSend
+                )
+
+                CaptureAccessoryBar(
+                    model: captureModel,
+                    onChooseFiles: { isFileImporterPresented = true },
+                    onChoosePhotos: { isPhotoPickerPresented = true }
+                )
+            }
         }
         .dateHeaderBuilder { date in
             LinxDateHeader(date: date)
@@ -134,6 +150,29 @@ struct ChatScene: View {
                 onLogout: onLogout
             )
         }
+        .fileImporter(
+            isPresented: $isFileImporterPresented,
+            allowedContentTypes: [.item],
+            allowsMultipleSelection: true,
+            onCompletion: handleFileImport
+        )
+        .photosPicker(
+            isPresented: $isPhotoPickerPresented,
+            selection: $selectedPhotoItems,
+            maxSelectionCount: LinxCaptureLimits.maxBatchCount,
+            matching: .images
+        )
+        .onChange(of: selectedPhotoItems) { _, items in
+            guard items.isEmpty == false else { return }
+            selectedPhotoItems = []
+            importPhotos(items)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task {
+                await captureModel.activate()
+            }
+        }
         .background {
             LinxChatPalette.background(for: colorScheme)
                 .ignoresSafeArea()
@@ -156,6 +195,82 @@ struct ChatScene: View {
     private func retryBootstrap() {
         Task {
             await viewModel.retryBootstrap()
+        }
+    }
+
+    private func handleFileImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            Task {
+                await captureModel.enqueueFiles(urls, context: viewModel.captureContext)
+            }
+        case .failure(let error):
+            captureModel.reportSelectionError(error)
+        }
+    }
+
+    private func importPhotos(_ items: [PhotosPickerItem]) {
+        Task {
+            var transferredPhotos: [LinxCapturedPhoto] = []
+            var importedURLs: [URL] = []
+
+            do {
+                defer {
+                    for photo in transferredPhotos {
+                        try? FileManager.default.removeItem(at: photo.temporaryDirectory)
+                    }
+                }
+
+                for item in items {
+                    guard let photo = try await item.loadTransferable(type: LinxCapturedPhoto.self) else {
+                        throw LinxCaptureError.invalidFile("A selected photo could not be read.")
+                    }
+                    transferredPhotos.append(photo)
+                    importedURLs.append(photo.fileURL)
+                }
+
+                await captureModel.enqueueFiles(importedURLs, context: viewModel.captureContext)
+            } catch {
+                captureModel.reportSelectionError(error)
+            }
+        }
+    }
+}
+
+private struct LinxCapturedPhoto: Transferable {
+    let fileURL: URL
+    let temporaryDirectory: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { receivedFile in
+            let fileManager = FileManager.default
+            let temporaryDirectory = fileManager.temporaryDirectory
+                .appendingPathComponent("linx-photo-\(UUID().uuidString)", isDirectory: true)
+            try fileManager.createDirectory(at: temporaryDirectory, withIntermediateDirectories: true)
+
+            do {
+                let sourceType = try? receivedFile.file.resourceValues(forKeys: [.contentTypeKey]).contentType
+                let sourceName = receivedFile.file.lastPathComponent
+                let pathExtension = URL(fileURLWithPath: sourceName).pathExtension
+                let fileName: String
+                if sourceName.isEmpty {
+                    fileName = "photo.\(sourceType?.preferredFilenameExtension ?? "jpg")"
+                } else if pathExtension.isEmpty {
+                    fileName = "\(sourceName).\(sourceType?.preferredFilenameExtension ?? "jpg")"
+                } else {
+                    fileName = sourceName
+                }
+
+                let destinationURL = temporaryDirectory.appendingPathComponent(fileName, isDirectory: false)
+                try fileManager.copyItem(at: receivedFile.file, to: destinationURL)
+                return LinxCapturedPhoto(
+                    fileURL: destinationURL,
+                    temporaryDirectory: temporaryDirectory
+                )
+            } catch {
+                try? fileManager.removeItem(at: temporaryDirectory)
+                throw error
+            }
         }
     }
 }
