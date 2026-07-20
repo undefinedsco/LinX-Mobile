@@ -13,7 +13,11 @@ final class KeychainSessionStore {
         static let registeredClientID = "registeredClientID"
     }
 
-    private let service = "\(AppConstants.bundleIdentifier).session"
+    private let service: String
+
+    init(service: String = "\(AppConstants.bundleIdentifier).session") {
+        self.service = service
+    }
 
     func saveAuthState(_ data: Data) throws {
         try set(data: data, account: Key.authState)

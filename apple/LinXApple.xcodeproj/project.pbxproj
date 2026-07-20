@@ -10,12 +10,17 @@
 		0BB12D05E7E342E4AA37D41B /* PodSPARQLTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E161939EF69E2A2E0360EF /* PodSPARQLTypes.swift */; };
 		0EDB999773A3E8B067F34C51 /* PodSPARQLBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C1D673127294EB264192B1B /* PodSPARQLBuilder.swift */; };
 		102B5221D5F6B3A22CCC50A8 /* LinXAppleUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 160ADF6DA5CE4EBB7FD45738 /* LinXAppleUITests.swift */; };
+		130500B8290095428F6AB43D /* FilesSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B32F5F4851B844876D57E93F /* FilesSheets.swift */; };
 		13F99263DC59BBCF5505090C /* PodStoragePaths.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62453068EE5975D9C9E12368 /* PodStoragePaths.swift */; };
+		1789F381C1A522C34756DA37 /* FilesDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71064F13EFF38D2DC7D1B62 /* FilesDetailViews.swift */; };
 		1E4D2044655839E3B71FA9B2 /* DynamicClientRegistrar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A695E84B62B808B522B9C68E /* DynamicClientRegistrar.swift */; };
 		230518DD5B299EA2BC2015B0 /* OIDCDiscoveryClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D9876092D2D34C13A325B3D /* OIDCDiscoveryClient.swift */; };
 		24AE1E8FA54E7BB188D123E9 /* ExyteMessageAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD1BBB5D9C7C55051A4E4CF5 /* ExyteMessageAdapter.swift */; };
 		2F7355E3DE4AD1D06C66A897 /* AuthAndPodTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B171552B3CC9913F90E769B2 /* AuthAndPodTests.swift */; };
 		32205F0C4B4FB77361589212 /* LinXAppleApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE6414DBD3B7A4329F8AC666 /* LinXAppleApp.swift */; };
+		346DA84FA6A718E163397964 /* PodFileTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2894831837CB070F1A51C26F /* PodFileTypes.swift */; };
+		4685F9EAE5765205A8850395 /* FakePodFileRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8716A2ADA4BF5C47546400E7 /* FakePodFileRepository.swift */; };
+		4F9CB2739FF293322F092C6E /* AuthenticatedPodHTTPClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9897554A0AED36ED6A4C810A /* AuthenticatedPodHTTPClient.swift */; };
 		58A614B37DBE02969A1F6346 /* LinxRuntimeTargetResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABFBF2E066F5D2CA33B23B91 /* LinxRuntimeTargetResolver.swift */; };
 		592CEE93773B7282B2C01D50 /* ChatLocalCacheStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D0B31BF6571646A33C389FC /* ChatLocalCacheStore.swift */; };
 		5D781AA2D354AD8AC8F89C38 /* JWTUtilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0F0564592561E6695E1185C /* JWTUtilities.swift */; };
@@ -25,22 +30,27 @@
 		78343D53554AF5FD582876A7 /* AppAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 20106F1F2CF673CB85D7505B /* AppAuth */; };
 		7DE77E6ED13B433AA2D53DB4 /* ThreadListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7D0FB80BB16FF9720D7468E /* ThreadListView.swift */; };
 		910E4C47834BFE3D2E027BD9 /* AppConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17AD65DADA0DA82A8074FD63 /* AppConstants.swift */; };
+		9EEB4A7E219887E1BA68886E /* FilesScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDD79C7F57FCA8535F337BD1 /* FilesScene.swift */; };
 		A8FBB36EB0C47694027D136D /* DomainModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 305879D2560EBEF23B4DBB2C /* DomainModels.swift */; };
 		AA1AB73955B9EA3864DC52BD /* MarkdownView in Frameworks */ = {isa = PBXBuildFile; productRef = 5398844C9BBC52B31B328233 /* MarkdownView */; };
 		B286A9503064803D8B99F311 /* AuthSessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3812D8E3FF330679B2F7D602 /* AuthSessionController.swift */; };
 		B3A570E7549905A3577FC2D5 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96C50DC535B7EF00B9A720E7 /* LoginView.swift */; };
 		BB60E386CC6D8E45F9C4EC59 /* PodChatRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9625A6A158082D2CFC252624 /* PodChatRepository.swift */; };
+		BBA51A94416FEE025344AF49 /* PodFilesXpodIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11CA490EC53C11D2978B6987 /* PodFilesXpodIntegrationTests.swift */; };
 		BEBA6BBA24FD009EC16CA7FB /* PodSPARQLClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09742308DB5A6732DA35AF99 /* PodSPARQLClient.swift */; };
+		BF100EC1EDE4DAE7BE81360F /* FilesExperienceModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 945B8A7FCBE42E16D5F8E53D /* FilesExperienceModel.swift */; };
 		C2146D797FDCB29F92E3AF74 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D26D8E4AC4C548D2B7304F3 /* RootView.swift */; };
 		D4E1407E0AD0F0C22B8B56C2 /* PodBootstrapMarkerStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7ED1E7ADD524FF7576F1117 /* PodBootstrapMarkerStore.swift */; };
 		D694CE789F763D924B784FCA /* LinxDate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 277B37722CE6C4A8D6AC6E12 /* LinxDate.swift */; };
 		D6B8DC3DAD8E4B3205765A32 /* LinxModelCatalogClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BE6F3C448CE1BB4D2D99D0C /* LinxModelCatalogClient.swift */; };
+		D6DE16750EB126B8D7172DF0 /* PodFilesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFF91C7D1CE62A2F0007456D /* PodFilesTests.swift */; };
 		D77450385BCEDBE1ECAC9614 /* LinxOpenAIChatService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C700B949FC45C6F9D8FA371 /* LinxOpenAIChatService.swift */; };
 		DD0DDE0C11902E7FC05B5873 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 289EC38AAECCF419FF317ACC /* Assets.xcassets */; };
 		E38CF2D6C350B34C6E5C8DAB /* ChatScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18191DD2781629399F84F4D /* ChatScene.swift */; };
 		EA0B77B5420D97F5878E803D /* AssistantMarkdownBubble.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE25543DA49144809E4F4C44 /* AssistantMarkdownBubble.swift */; };
 		F31917675C9019EF867D04FB /* LinxDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89F13ED95C3CD4558299934E /* LinxDiagnostics.swift */; };
 		F3FE6F14D3F1964E87D04474 /* ExyteChat in Frameworks */ = {isa = PBXBuildFile; productRef = BB86BE5B2D3F9E9E876D5231 /* ExyteChat */; };
+		F5ED793CDE046A91939FE900 /* PodFileRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE5F7582B70DC3F7D44E0D77 /* PodFileRepository.swift */; };
 		F7EBEE1F199CBF8AD60458A2 /* PKCECoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EF912173B30C7A37142233E /* PKCECoordinator.swift */; };
 		F8B3C0EBF6CD3FBE18BAAF23 /* AppAuth in Frameworks */ = {isa = PBXBuildFile; productRef = B53F2C47CB657EFFC32114FF /* AppAuth */; };
 		FAFA2A2575CE2261A5527EAA /* PodBootstrapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C93AD1857125B191BB0FFB /* PodBootstrapper.swift */; };
@@ -68,10 +78,12 @@
 		09742308DB5A6732DA35AF99 /* PodSPARQLClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodSPARQLClient.swift; sourceTree = "<group>"; };
 		0A7A52E9F614C8BC02BDAA36 /* LinXAppleUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LinXAppleUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0C1D673127294EB264192B1B /* PodSPARQLBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodSPARQLBuilder.swift; sourceTree = "<group>"; };
+		11CA490EC53C11D2978B6987 /* PodFilesXpodIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodFilesXpodIntegrationTests.swift; sourceTree = "<group>"; };
 		160ADF6DA5CE4EBB7FD45738 /* LinXAppleUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinXAppleUITests.swift; sourceTree = "<group>"; };
 		17AD65DADA0DA82A8074FD63 /* AppConstants.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConstants.swift; sourceTree = "<group>"; };
 		24593156FC938716288F72DA /* LinXApple.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LinXApple.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		277B37722CE6C4A8D6AC6E12 /* LinxDate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinxDate.swift; sourceTree = "<group>"; };
+		2894831837CB070F1A51C26F /* PodFileTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodFileTypes.swift; sourceTree = "<group>"; };
 		289EC38AAECCF419FF317ACC /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		305879D2560EBEF23B4DBB2C /* DomainModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DomainModels.swift; sourceTree = "<group>"; };
 		3812D8E3FF330679B2F7D602 /* AuthSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthSessionController.swift; sourceTree = "<group>"; };
@@ -82,16 +94,21 @@
 		6D9876092D2D34C13A325B3D /* OIDCDiscoveryClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OIDCDiscoveryClient.swift; sourceTree = "<group>"; };
 		737B61D3893CF582784DB6BD /* ChatExperienceModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatExperienceModel.swift; sourceTree = "<group>"; };
 		7BE6F3C448CE1BB4D2D99D0C /* LinxModelCatalogClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinxModelCatalogClient.swift; sourceTree = "<group>"; };
+		8716A2ADA4BF5C47546400E7 /* FakePodFileRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakePodFileRepository.swift; sourceTree = "<group>"; };
 		89F13ED95C3CD4558299934E /* LinxDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinxDiagnostics.swift; sourceTree = "<group>"; };
 		8D26D8E4AC4C548D2B7304F3 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		945B8A7FCBE42E16D5F8E53D /* FilesExperienceModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesExperienceModel.swift; sourceTree = "<group>"; };
 		9625A6A158082D2CFC252624 /* PodChatRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodChatRepository.swift; sourceTree = "<group>"; };
 		96C50DC535B7EF00B9A720E7 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
+		9897554A0AED36ED6A4C810A /* AuthenticatedPodHTTPClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthenticatedPodHTTPClient.swift; sourceTree = "<group>"; };
 		A0F0564592561E6695E1185C /* JWTUtilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JWTUtilities.swift; sourceTree = "<group>"; };
 		A18191DD2781629399F84F4D /* ChatScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatScene.swift; sourceTree = "<group>"; };
 		A1E161939EF69E2A2E0360EF /* PodSPARQLTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodSPARQLTypes.swift; sourceTree = "<group>"; };
 		A695E84B62B808B522B9C68E /* DynamicClientRegistrar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicClientRegistrar.swift; sourceTree = "<group>"; };
 		ABFBF2E066F5D2CA33B23B91 /* LinxRuntimeTargetResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinxRuntimeTargetResolver.swift; sourceTree = "<group>"; };
+		AFF91C7D1CE62A2F0007456D /* PodFilesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodFilesTests.swift; sourceTree = "<group>"; };
 		B171552B3CC9913F90E769B2 /* AuthAndPodTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthAndPodTests.swift; sourceTree = "<group>"; };
+		B32F5F4851B844876D57E93F /* FilesSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesSheets.swift; sourceTree = "<group>"; };
 		B7D0FB80BB16FF9720D7468E /* ThreadListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadListView.swift; sourceTree = "<group>"; };
 		B7ED1E7ADD524FF7576F1117 /* PodBootstrapMarkerStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodBootstrapMarkerStore.swift; sourceTree = "<group>"; };
 		C08D5B19111A3BBEF346C9A7 /* UIApplication+TopController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIApplication+TopController.swift"; sourceTree = "<group>"; };
@@ -100,8 +117,11 @@
 		D9FA4264569D40F354DB2DBD /* KeychainSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainSessionStore.swift; sourceTree = "<group>"; };
 		E4C93AD1857125B191BB0FFB /* PodBootstrapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodBootstrapper.swift; sourceTree = "<group>"; };
 		E4CDDBD4A2096E8B2A1E571D /* LinxSharedContract.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinxSharedContract.swift; sourceTree = "<group>"; };
+		EE5F7582B70DC3F7D44E0D77 /* PodFileRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodFileRepository.swift; sourceTree = "<group>"; };
+		F71064F13EFF38D2DC7D1B62 /* FilesDetailViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesDetailViews.swift; sourceTree = "<group>"; };
 		FD1BBB5D9C7C55051A4E4CF5 /* ExyteMessageAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExyteMessageAdapter.swift; sourceTree = "<group>"; };
 		FDAC13C039B8F5F063D2D224 /* LinXAppleTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LinXAppleTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		FDD79C7F57FCA8535F337BD1 /* FilesScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesScene.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -149,6 +169,7 @@
 				F6E7191FF6AB821118A8886B /* AppCore */,
 				69464C59975BC7B9B5006776 /* Auth */,
 				D3B714A3D6DA7AE5F917E359 /* ChatUI */,
+				6CCD65ADF9C7D23576F6DC2A /* FilesUI */,
 				73BF4801BE4A77A852E12A0E /* PodData */,
 				007859F08F3ABA6B6A76E7CB /* Runtime */,
 			);
@@ -168,13 +189,28 @@
 			path = Auth;
 			sourceTree = "<group>";
 		};
+		6CCD65ADF9C7D23576F6DC2A /* FilesUI */ = {
+			isa = PBXGroup;
+			children = (
+				8716A2ADA4BF5C47546400E7 /* FakePodFileRepository.swift */,
+				F71064F13EFF38D2DC7D1B62 /* FilesDetailViews.swift */,
+				945B8A7FCBE42E16D5F8E53D /* FilesExperienceModel.swift */,
+				FDD79C7F57FCA8535F337BD1 /* FilesScene.swift */,
+				B32F5F4851B844876D57E93F /* FilesSheets.swift */,
+			);
+			path = FilesUI;
+			sourceTree = "<group>";
+		};
 		73BF4801BE4A77A852E12A0E /* PodData */ = {
 			isa = PBXGroup;
 			children = (
+				9897554A0AED36ED6A4C810A /* AuthenticatedPodHTTPClient.swift */,
 				4D0B31BF6571646A33C389FC /* ChatLocalCacheStore.swift */,
 				B7ED1E7ADD524FF7576F1117 /* PodBootstrapMarkerStore.swift */,
 				E4C93AD1857125B191BB0FFB /* PodBootstrapper.swift */,
 				9625A6A158082D2CFC252624 /* PodChatRepository.swift */,
+				EE5F7582B70DC3F7D44E0D77 /* PodFileRepository.swift */,
+				2894831837CB070F1A51C26F /* PodFileTypes.swift */,
 				0C1D673127294EB264192B1B /* PodSPARQLBuilder.swift */,
 				09742308DB5A6732DA35AF99 /* PodSPARQLClient.swift */,
 				A1E161939EF69E2A2E0360EF /* PodSPARQLTypes.swift */,
@@ -214,6 +250,8 @@
 			isa = PBXGroup;
 			children = (
 				B171552B3CC9913F90E769B2 /* AuthAndPodTests.swift */,
+				AFF91C7D1CE62A2F0007456D /* PodFilesTests.swift */,
+				11CA490EC53C11D2978B6987 /* PodFilesXpodIntegrationTests.swift */,
 			);
 			path = LinXAppleTests;
 			sourceTree = "<group>";
@@ -406,12 +444,18 @@
 				910E4C47834BFE3D2E027BD9 /* AppConstants.swift in Sources */,
 				EA0B77B5420D97F5878E803D /* AssistantMarkdownBubble.swift in Sources */,
 				B286A9503064803D8B99F311 /* AuthSessionController.swift in Sources */,
+				4F9CB2739FF293322F092C6E /* AuthenticatedPodHTTPClient.swift in Sources */,
 				7144AAEE52FEA628500D2E2F /* ChatExperienceModel.swift in Sources */,
 				592CEE93773B7282B2C01D50 /* ChatLocalCacheStore.swift in Sources */,
 				E38CF2D6C350B34C6E5C8DAB /* ChatScene.swift in Sources */,
 				A8FBB36EB0C47694027D136D /* DomainModels.swift in Sources */,
 				1E4D2044655839E3B71FA9B2 /* DynamicClientRegistrar.swift in Sources */,
 				24AE1E8FA54E7BB188D123E9 /* ExyteMessageAdapter.swift in Sources */,
+				4685F9EAE5765205A8850395 /* FakePodFileRepository.swift in Sources */,
+				1789F381C1A522C34756DA37 /* FilesDetailViews.swift in Sources */,
+				BF100EC1EDE4DAE7BE81360F /* FilesExperienceModel.swift in Sources */,
+				9EEB4A7E219887E1BA68886E /* FilesScene.swift in Sources */,
+				130500B8290095428F6AB43D /* FilesSheets.swift in Sources */,
 				5D781AA2D354AD8AC8F89C38 /* JWTUtilities.swift in Sources */,
 				6D25A62B85953B90A844F2BA /* KeychainSessionStore.swift in Sources */,
 				32205F0C4B4FB77361589212 /* LinXAppleApp.swift in Sources */,
@@ -427,6 +471,8 @@
 				D4E1407E0AD0F0C22B8B56C2 /* PodBootstrapMarkerStore.swift in Sources */,
 				FAFA2A2575CE2261A5527EAA /* PodBootstrapper.swift in Sources */,
 				BB60E386CC6D8E45F9C4EC59 /* PodChatRepository.swift in Sources */,
+				F5ED793CDE046A91939FE900 /* PodFileRepository.swift in Sources */,
+				346DA84FA6A718E163397964 /* PodFileTypes.swift in Sources */,
 				0EDB999773A3E8B067F34C51 /* PodSPARQLBuilder.swift in Sources */,
 				BEBA6BBA24FD009EC16CA7FB /* PodSPARQLClient.swift in Sources */,
 				0BB12D05E7E342E4AA37D41B /* PodSPARQLTypes.swift in Sources */,
@@ -450,6 +496,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				2F7355E3DE4AD1D06C66A897 /* AuthAndPodTests.swift in Sources */,
+				D6DE16750EB126B8D7172DF0 /* PodFilesTests.swift in Sources */,
+				BBA51A94416FEE025344AF49 /* PodFilesXpodIntegrationTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

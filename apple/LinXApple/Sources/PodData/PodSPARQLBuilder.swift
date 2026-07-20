@@ -59,6 +59,17 @@ enum PodSPARQLBuilder {
         "# LinX message store\n"
     }
 
+    static func containedResourcesQuery(containerURL: URL) throws -> String {
+        let containerIRI = try validatedIRI(containerURL.absoluteString)
+        return """
+        SELECT DISTINCT ?resource
+        WHERE {
+          <\(containerIRI)> <http://www.w3.org/ns/ldp#contains> ?resource .
+        }
+        ORDER BY STR(?resource)
+        """
+    }
+
     static func threadsQuery(chatURI: String, limit: Int) -> String {
         """
         \(prefixes)
@@ -196,5 +207,16 @@ enum PodSPARQLBuilder {
           OPTIONAL { <\(threadURI)> dcterms:modified ?oldThreadUpdatedAt . }
         }
         """
+    }
+
+    private static func validatedIRI(_ value: String) throws -> String {
+        guard value.contains("<") == false,
+              value.contains(">") == false,
+              value.contains("\n") == false,
+              value.contains("\r") == false
+        else {
+            throw PodFileError.outsidePod
+        }
+        return value
     }
 }

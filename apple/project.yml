@@ -27,6 +27,9 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: LinXApple/Sources
+        excludes:
+          - FilesUI
+      - path: LinXApple/Sources/FilesUI
       - path: LinXApple/Resources
         buildPhase: resources
         excludes:

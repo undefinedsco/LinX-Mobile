@@ -224,6 +224,16 @@ final class AuthSessionController: ObservableObject {
         }
     }
 
+    func podAccessCredential(forceRefresh: Bool = false) async throws -> PodAccessCredential {
+        let token = try await accessToken(forceRefresh: forceRefresh)
+        guard let scheme = authState?.lastTokenResponse?.tokenType,
+              scheme.caseInsensitiveCompare("Bearer") == .orderedSame
+        else {
+            throw PodFileError.unsupportedProvider
+        }
+        return PodAccessCredential(scheme: scheme, value: token)
+    }
+
     private func performAccessTokenRequest(
         authState: OIDAuthState,
         snapshot: AuthenticatedSessionSnapshot,

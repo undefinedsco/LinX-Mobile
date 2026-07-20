@@ -428,6 +428,7 @@ final class AuthAndPodTests: XCTestCase {
         }
         let client = PodSPARQLClient(
             authProvider: TestPodAuthProvider(),
+            podRootURL: URL(string: "https://pod.example/"),
             transport: transport,
             requestTimeout: 3
         )
@@ -447,6 +448,7 @@ final class AuthAndPodTests: XCTestCase {
         }
         let client = PodSPARQLClient(
             authProvider: TestPodAuthProvider(),
+            podRootURL: URL(string: "https://pod.example/"),
             transport: transport,
             requestTimeout: 1
         )
@@ -475,6 +477,7 @@ final class AuthAndPodTests: XCTestCase {
         }
         let client = PodSPARQLClient(
             authProvider: TestPodAuthProvider(),
+            podRootURL: URL(string: "https://pod.example/"),
             transport: transport
         )
 
@@ -497,7 +500,11 @@ final class AuthAndPodTests: XCTestCase {
             )!
             return (Data("Unauthorized".utf8), response)
         }
-        let client = PodSPARQLClient(authProvider: authProvider, transport: transport)
+        let client = PodSPARQLClient(
+            authProvider: authProvider,
+            podRootURL: URL(string: "https://pod.example/"),
+            transport: transport
+        )
 
         let exists = try await client.head(URL(string: "https://pod.example/.data/chat/")!)
 
@@ -520,7 +527,11 @@ final class AuthAndPodTests: XCTestCase {
             )!
             return (Data("Unauthorized".utf8), response)
         }
-        let client = PodSPARQLClient(authProvider: authProvider, transport: transport)
+        let client = PodSPARQLClient(
+            authProvider: authProvider,
+            podRootURL: URL(string: "https://pod.example/"),
+            transport: transport
+        )
 
         do {
             _ = try await client.head(URL(string: "https://pod.example/.data/chat/")!)
@@ -544,7 +555,11 @@ final class AuthAndPodTests: XCTestCase {
             )!
             return (Data("server down".utf8), response)
         }
-        let client = PodSPARQLClient(authProvider: TestPodAuthProvider(), transport: transport)
+        let client = PodSPARQLClient(
+            authProvider: TestPodAuthProvider(),
+            podRootURL: URL(string: "https://pod.example/"),
+            transport: transport
+        )
 
         do {
             _ = try await client.head(URL(string: "https://pod.example/.data/chat/")!)
@@ -1002,7 +1017,11 @@ final class AuthAndPodTests: XCTestCase {
             return (Data(), response)
         }
         let repository = PodChatRepository(
-            client: PodSPARQLClient(authProvider: TestPodAuthProvider(), transport: transport),
+            client: PodSPARQLClient(
+                authProvider: TestPodAuthProvider(),
+                podRootURL: URL(string: "https://alice.example/"),
+                transport: transport
+            ),
             bootstrapMarkerStore: markerStore
         )
 
@@ -1282,7 +1301,11 @@ final class AuthAndPodTests: XCTestCase {
             return (Data(route.body.utf8), response)
         }
         return PodChatRepository(
-            client: PodSPARQLClient(authProvider: TestPodAuthProvider(), transport: transport),
+            client: PodSPARQLClient(
+                authProvider: TestPodAuthProvider(),
+                podRootURL: URL(string: "https://alice.example/"),
+                transport: transport
+            ),
             bootstrapMarkerStore: bootstrapMarkerStore
         )
     }
