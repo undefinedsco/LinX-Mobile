@@ -41,7 +41,7 @@ Dependencies are declared in `project.yml`:
 
 - `AppAuth` `2.0.0`
 - `ExyteChat` `3.1.1`
-- `MarkdownView` `2.6.1`
+- `MarkdownView` `3.0.0`
 
 ## Source Modules
 

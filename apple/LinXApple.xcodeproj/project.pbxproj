@@ -823,7 +823,7 @@
 			repositoryURL = "https://github.com/LiYanan2004/MarkdownView";
 			requirement = {
 				kind = exactVersion;
-				version = 2.6.1;
+				version = 3.0.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
