@@ -8,13 +8,21 @@
 
 /* Begin PBXBuildFile section */
 		0C80B921A6F3F58F76C31292 /* libPods-LinXMobile.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5DCACB8F33CDC322A6C60F78 /* libPods-LinXMobile.a */; };
+		00E356F21AD99517003FC87E /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 00E356F01AD99517003FC87E /* XCTest.framework */; };
+		00E356F31AD99517003FC87E /* PodFileTransferSecurityTests.mm in Sources */ = {isa = PBXBuildFile; fileRef = 00E356EE1AD99517003FC87E /* PodFileTransferSecurityTests.mm */; };
+		00E356F91AD99517003FC87E /* PodFileTransferSecurity.mm in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000004 /* PodFileTransferSecurity.mm */; };
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
 		83773B4089EADD60C2C91A42 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
+		A1B2C3D40000000000000005 /* PodFileTransfer.mm in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000002 /* PodFileTransfer.mm */; };
+		A1B2C3D40000000000000006 /* PodFileTransferSecurity.mm in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000004 /* PodFileTransferSecurity.mm */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		00E356EC1AD99517003FC87E /* LinXMobileTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LinXMobileTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		00E356EE1AD99517003FC87E /* PodFileTransferSecurityTests.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = PodFileTransferSecurityTests.mm; sourceTree = "<group>"; };
+		00E356F01AD99517003FC87E /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = System/Library/Frameworks/XCTest.framework; sourceTree = SDKROOT; };
 		13B07F961A680F5B00A75B9A /* LinXMobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LinXMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		13B07FB51A68108700A75B9A /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = LinXMobile/Images.xcassets; sourceTree = "<group>"; };
 		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = LinXMobile/Info.plist; sourceTree = "<group>"; };
@@ -24,10 +32,22 @@
 		5DCACB8F33CDC322A6C60F78 /* libPods-LinXMobile.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-LinXMobile.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = LinXMobile/AppDelegate.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = LinXMobile/LaunchScreen.storyboard; sourceTree = "<group>"; };
+		A1B2C3D40000000000000001 /* PodFileTransfer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = PodFileTransfer.h; path = LinXMobile/PodFileTransfer.h; sourceTree = "<group>"; };
+		A1B2C3D40000000000000002 /* PodFileTransfer.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = PodFileTransfer.mm; path = LinXMobile/PodFileTransfer.mm; sourceTree = "<group>"; };
+		A1B2C3D40000000000000003 /* PodFileTransferSecurity.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = PodFileTransferSecurity.h; path = LinXMobile/PodFileTransferSecurity.h; sourceTree = "<group>"; };
+		A1B2C3D40000000000000004 /* PodFileTransferSecurity.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = PodFileTransferSecurity.mm; path = LinXMobile/PodFileTransferSecurity.mm; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		00E356E91AD99517003FC87E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00E356F21AD99517003FC87E /* XCTest.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		13B07F8C1A680F5B00A75B9A /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -39,11 +59,23 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		00E356EF1AD99517003FC87E /* LinXMobileTests */ = {
+			isa = PBXGroup;
+			children = (
+				00E356EE1AD99517003FC87E /* PodFileTransferSecurityTests.mm */,
+			);
+			path = LinXMobileTests;
+			sourceTree = "<group>";
+		};
 		13B07FAE1A68108700A75B9A /* LinXMobile */ = {
 			isa = PBXGroup;
 			children = (
 				13B07FB51A68108700A75B9A /* Images.xcassets */,
 				761780EC2CA45674006654EE /* AppDelegate.swift */,
+				A1B2C3D40000000000000001 /* PodFileTransfer.h */,
+				A1B2C3D40000000000000002 /* PodFileTransfer.mm */,
+				A1B2C3D40000000000000003 /* PodFileTransferSecurity.h */,
+				A1B2C3D40000000000000004 /* PodFileTransferSecurity.mm */,
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
@@ -54,6 +86,7 @@
 		2D16E6871FA4F8E400B85C8A /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
+				00E356F01AD99517003FC87E /* XCTest.framework */,
 				ED297162215061F000B7C4FE /* JavaScriptCore.framework */,
 				5DCACB8F33CDC322A6C60F78 /* libPods-LinXMobile.a */,
 			);
@@ -71,6 +104,7 @@
 			isa = PBXGroup;
 			children = (
 				13B07FAE1A68108700A75B9A /* LinXMobile */,
+				00E356EF1AD99517003FC87E /* LinXMobileTests */,
 				832341AE1AAA6A7D00B99B32 /* Libraries */,
 				83CBBA001A601CBA00E9B192 /* Products */,
 				2D16E6871FA4F8E400B85C8A /* Frameworks */,
@@ -85,6 +119,7 @@
 			isa = PBXGroup;
 			children = (
 				13B07F961A680F5B00A75B9A /* LinXMobile.app */,
+				00E356EC1AD99517003FC87E /* LinXMobileTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -101,6 +136,23 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		00E356ED1AD99517003FC87E /* LinXMobileTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00E356F81AD99517003FC87E /* Build configuration list for PBXNativeTarget "LinXMobileTests" */;
+			buildPhases = (
+				00E356EA1AD99517003FC87E /* Sources */,
+				00E356E91AD99517003FC87E /* Frameworks */,
+				00E356EB1AD99517003FC87E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LinXMobileTests;
+			productName = LinXMobileTests;
+			productReference = 00E356EC1AD99517003FC87E /* LinXMobileTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		13B07F861A680F5B00A75B9A /* LinXMobile */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 13B07F931A680F5B00A75B9A /* Build configuration list for PBXNativeTarget "LinXMobile" */;
@@ -130,6 +182,9 @@
 			attributes = {
 				LastUpgradeCheck = 1210;
 				TargetAttributes = {
+					00E356ED1AD99517003FC87E = {
+						CreatedOnToolsVersion = 16.0;
+					};
 					13B07F861A680F5B00A75B9A = {
 						LastSwiftMigration = 1120;
 					};
@@ -149,11 +204,19 @@
 			projectRoot = "";
 			targets = (
 				13B07F861A680F5B00A75B9A /* LinXMobile */,
+				00E356ED1AD99517003FC87E /* LinXMobileTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		00E356EB1AD99517003FC87E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		13B07F8E1A680F5B00A75B9A /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -242,17 +305,64 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		00E356EA1AD99517003FC87E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00E356F31AD99517003FC87E /* PodFileTransferSecurityTests.mm in Sources */,
+				00E356F91AD99517003FC87E /* PodFileTransferSecurity.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		13B07F871A680F5B00A75B9A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				761780ED2CA45674006654EE /* AppDelegate.swift in Sources */,
+				A1B2C3D40000000000000005 /* PodFileTransfer.mm in Sources */,
+				A1B2C3D40000000000000006 /* PodFileTransferSecurity.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
+		00E356F61AD99517003FC87E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "org.reactjs.native.example.LinXMobileTests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		00E356F71AD99517003FC87E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "org.reactjs.native.example.LinXMobileTests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		13B07F941A680F5B00A75B9A /* Debug */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 3B4392A12AC88292D35C810B /* Pods-LinXMobile.debug.xcconfig */;
@@ -472,6 +582,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		00E356F81AD99517003FC87E /* Build configuration list for PBXNativeTarget "LinXMobileTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00E356F61AD99517003FC87E /* Debug */,
+				00E356F71AD99517003FC87E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		13B07F931A680F5B00A75B9A /* Build configuration list for PBXNativeTarget "LinXMobile" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -491,6 +610,7 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
 	};
 	rootObject = 83CBB9F71A601CBA00E9B192 /* Project object */;
 }

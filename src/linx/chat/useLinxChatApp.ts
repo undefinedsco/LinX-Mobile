@@ -51,6 +51,11 @@ export interface LinxChatAppState {
   clearError(): void;
 }
 
+export interface LinxChatAppDependencies {
+  authController: LinxAuthController;
+  repository: PodChatRepository;
+}
+
 type MessageLoadResult = 'loaded' | 'preserved-cache';
 
 const EMPTY_THREADS_CACHE_MESSAGE =
@@ -110,12 +115,22 @@ function mergeMessages(
   return sortMessages(merged);
 }
 
-export function useLinxChatApp(): LinxChatAppState {
-  const authController = useMemo(() => new LinxAuthController(), []);
-  const repository = useMemo(
-    () => new PodChatRepository(new PodClient(authController)),
-    [authController],
-  );
+export function useLinxChatApp(
+  dependencies?: LinxChatAppDependencies,
+): LinxChatAppState {
+  const ownedDependencies = useMemo(() => {
+    if (dependencies) {
+      return null;
+    }
+    const authController = new LinxAuthController();
+    return {
+      authController,
+      repository: new PodChatRepository(new PodClient(authController)),
+    };
+  }, [dependencies]);
+  const authController =
+    dependencies?.authController ?? ownedDependencies!.authController;
+  const repository = dependencies?.repository ?? ownedDependencies!.repository;
 
   const sendAbortController = useRef<AbortController | null>(null);
   const messageLoadId = useRef(0);

@@ -2,6 +2,7 @@ import { LINX_CONTRACT } from '../contract';
 import { LinxAppError, LinxHTTPError } from '../errors';
 import type { TokenProvider } from '../types';
 import { withTimeoutSignal } from '../utils';
+import { assertPodScopedUrl } from './urlSecurity';
 
 export interface SPARQLValue {
   type?: string;
@@ -15,11 +16,24 @@ export interface SPARQLQueryResponse {
   };
 }
 
+export interface PodRequestScope {
+  podRoot: string;
+}
+
 export class PodClient {
+  private readonly pendingRequests = new Set<AbortController>();
+
   constructor(private readonly tokenProvider: TokenProvider) {}
 
+  cancelAllRequests(): void {
+    for (const controller of this.pendingRequests) {
+      controller.abort();
+    }
+    this.pendingRequests.clear();
+  }
+
   async head(url: string): Promise<boolean> {
-    const response = await this.authorizedFetch(url, {
+    const response = await this.request(url, {
       method: 'HEAD',
     });
 
@@ -107,7 +121,7 @@ export class PodClient {
     init: RequestInit,
     label: string,
   ): Promise<string> {
-    const response = await this.authorizedFetch(url, init);
+    const response = await this.request(url, init);
     const text = await response.text().catch(() => '');
     if (response.ok) {
       return text;
@@ -120,31 +134,67 @@ export class PodClient {
     );
   }
 
-  private async authorizedFetch(
+  async request(
     url: string,
     init: RequestInit,
+    scope?: PodRequestScope,
     retried = false,
   ): Promise<Response> {
-    const timeout = withTimeoutSignal(LINX_CONTRACT.podRequestTimeoutMs, init.signal);
+    if (scope) {
+      assertPodScopedUrl(url, scope.podRoot);
+      const destination = new Headers(init.headers).get('Destination');
+      if (destination) {
+        assertPodScopedUrl(destination, scope.podRoot);
+      }
+    }
+
+    const requestController = new AbortController();
+    this.pendingRequests.add(requestController);
+    const timeout = withTimeoutSignal(
+      LINX_CONTRACT.podRequestTimeoutMs,
+      init.signal,
+      requestController.signal,
+    );
     try {
       const token = await this.tokenProvider.getAccessToken(retried);
-      const response = await fetch(url, {
+      const requestInit = {
         ...init,
+        redirect: 'manual',
         signal: timeout.signal,
         headers: {
           ...init.headers,
           Authorization: `Bearer ${token}`,
         },
-      });
+      };
+      const response = await fetch(url, requestInit as RequestInit);
 
       if (response.status === 401 && !retried) {
-        return this.authorizedFetch(url, init, true);
+        return this.request(url, init, scope, true);
       }
       if (response.status === 401) {
         await this.tokenProvider.expireSession();
       }
+      if (
+        (response.status >= 300 && response.status < 400) ||
+        response.redirected ||
+        (response.url && new URL(response.url).href !== new URL(url).href)
+      ) {
+        throw new LinxHTTPError(
+          `Pod redirect was rejected (${response.status}).`,
+          response.status,
+          'Authenticated Pod requests must not follow redirects.',
+        );
+      }
       return response;
+    } catch (error) {
+      if (timeout.didTimeout()) {
+        const timeoutError = new Error('Pod request timed out.');
+        timeoutError.name = 'TimeoutError';
+        throw timeoutError;
+      }
+      throw error;
     } finally {
+      this.pendingRequests.delete(requestController);
       timeout.cleanup();
     }
   }

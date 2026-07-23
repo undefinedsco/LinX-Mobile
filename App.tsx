@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  ActivityIndicator,
   StatusBar,
   StyleSheet,
   Text,
@@ -11,8 +10,8 @@ import {
   SafeAreaProvider,
   SafeAreaView,
 } from 'react-native-safe-area-context';
-import { useLinxChatApp } from './src/linx/chat/useLinxChatApp';
-import { ChatScreen } from './src/linx/ui/ChatScreen';
+import { AppNavigator, RestoringView } from './src/linx/app/AppNavigator';
+import { useLinxApp } from './src/linx/app';
 import { LoginView } from './src/linx/ui/LoginView';
 
 function App() {
@@ -21,64 +20,58 @@ function App() {
   return (
     <SafeAreaProvider>
       <StatusBar barStyle={isDarkMode ? 'light-content' : 'dark-content'} />
-      <SafeAreaView style={styles.safeArea}>
-        <AppContent />
-      </SafeAreaView>
+      <AppContent />
     </SafeAreaProvider>
   );
 }
 
 function AppContent() {
-  const app = useLinxChatApp();
+  const app = useLinxApp();
+  const chat = app.chat;
 
-  if (app.phase === 'restoring') {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator />
-      </View>
-    );
+  if (chat.phase === 'restoring') {
+    return <RestoringView />;
   }
 
-  if (app.phase === 'unauthenticated' || app.phase === 'authenticating') {
+  if (chat.phase === 'unauthenticated' || chat.phase === 'authenticating') {
     return (
-      <LoginView
-        errorMessage={app.errorMessage}
-        isBusy={app.phase === 'authenticating'}
-        onLogin={() => {
-          app.login().catch(() => undefined);
-        }}
-      />
-    );
-  }
-
-  if (app.phase === 'error' && !app.session) {
-    return (
-      <View style={styles.errorScreen}>
-        <Text accessibilityRole="alert" style={styles.errorText}>
-          {app.errorMessage ?? 'LinX failed to start.'}
-        </Text>
-        <Text
-          onPress={() => {
-            app.retry().catch(() => undefined);
+      <SafeAreaView style={styles.safeArea}>
+        <LoginView
+          errorMessage={chat.errorMessage}
+          isBusy={chat.phase === 'authenticating'}
+          onLogin={() => {
+            chat.login().catch(() => undefined);
           }}
-          style={styles.retryText}>
-          Retry
-        </Text>
-      </View>
+        />
+      </SafeAreaView>
     );
   }
 
-  return <ChatScreen {...app} />;
+  if (chat.phase === 'error' && !chat.session) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.errorScreen}>
+          <Text accessibilityRole="alert" style={styles.errorText}>
+            {chat.errorMessage ?? 'LinX failed to start.'}
+          </Text>
+          <Text
+            onPress={() => {
+              chat.retry().catch(() => undefined);
+            }}
+            style={styles.retryText}>
+            Retry
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return <AppNavigator app={app} />;
 }
 
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-  },
-  center: {
-    alignItems: 'center',
-    flex: 1,
-    justifyContent: 'center',
   },
   errorScreen: {
     alignItems: 'center',

@@ -1,8 +1,15 @@
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
 import App from '../App';
-import { useLinxChatApp } from '../src/linx/chat/useLinxChatApp';
+import { useLinxApp } from '../src/linx/app';
+import type { LinxAppState } from '../src/linx/app';
 import type { LinxChatAppState } from '../src/linx/chat/useLinxChatApp';
+import type { PodFileEntry } from '../src/linx/files/domain';
+import {
+  exportCachedFile,
+  previewCachedFile,
+} from '../src/linx/files/platform/documentActions';
+import type { FilesExperienceState } from '../src/linx/files/state';
 
 jest.mock('react-native-markdown-display', () => {
   const ReactMock = require('react');
@@ -14,20 +21,34 @@ jest.mock('react-native-markdown-display', () => {
 jest.mock('react-native-safe-area-context', () => {
   const ReactMock = require('react');
   const { View: MockView } = require('react-native');
+  const insets = { top: 0, right: 0, bottom: 0, left: 0 };
+  const frame = { x: 0, y: 0, width: 390, height: 844 };
   return {
+    SafeAreaInsetsContext: ReactMock.createContext(insets),
+    SafeAreaFrameContext: ReactMock.createContext(frame),
     SafeAreaProvider: ({ children }: { children: React.ReactNode }) =>
       ReactMock.createElement(MockView, null, children),
     SafeAreaView: ({ children, style }: { children: React.ReactNode; style?: unknown }) =>
       ReactMock.createElement(MockView, { style }, children),
+    initialWindowMetrics: { insets, frame },
+    useSafeAreaFrame: () => frame,
+    useSafeAreaInsets: () => insets,
   };
 });
 
-jest.mock('../src/linx/chat/useLinxChatApp', () => ({
-  useLinxChatApp: jest.fn(),
+jest.mock('../src/linx/app', () => ({
+  useLinxApp: jest.fn(),
 }));
 
-const mockedUseLinxChatApp = useLinxChatApp as jest.MockedFunction<
-  typeof useLinxChatApp
+jest.mock('../src/linx/files/platform/documentActions', () => ({
+  DocumentActionCancelledError: class extends Error {},
+  exportCachedFile: jest.fn().mockResolvedValue(undefined),
+  pickUploadCandidates: jest.fn().mockResolvedValue([]),
+  previewCachedFile: jest.fn().mockResolvedValue(undefined),
+}));
+
+const mockedUseLinxApp = useLinxApp as jest.MockedFunction<
+  typeof useLinxApp
 >;
 
 function makeAppState(
@@ -57,8 +78,78 @@ function makeAppState(
   };
 }
 
+function makeFilesState(
+  overrides: Partial<FilesExperienceState> = {},
+): FilesExperienceState {
+  return {
+    podRoot: 'https://alice.example/',
+    currentContainerUrl: 'https://alice.example/',
+    containerStack: ['https://alice.example/'],
+    entries: [],
+    visibleEntries: [],
+    loadState: 'loaded',
+    isRefreshing: false,
+    isEnrichingMetadata: false,
+    searchText: '',
+    sort: { field: 'name', direction: 'ascending' },
+    selectedUrls: new Set(),
+    isSelectionMode: false,
+    activeOperation: null,
+    uploadProgress: null,
+    setSearchText: jest.fn(),
+    setSort: jest.fn(),
+    refresh: jest.fn().mockResolvedValue(undefined),
+    retry: jest.fn().mockResolvedValue(undefined),
+    enterContainer: jest.fn(),
+    goBack: jest.fn().mockReturnValue(false),
+    goToContainer: jest.fn(),
+    entryForUrl: jest.fn(),
+    toggleSelection: jest.fn(),
+    selectAllVisible: jest.fn(),
+    clearSelection: jest.fn(),
+    clearMessage: jest.fn(),
+    reset: jest.fn(),
+    cancelOperation: jest.fn(),
+    create: jest.fn(),
+    upload: jest.fn(),
+    rename: jest.fn(),
+    copy: jest.fn().mockResolvedValue(undefined),
+    move: jest.fn().mockResolvedValue(undefined),
+    delete: jest.fn().mockResolvedValue(undefined),
+    readText: jest.fn(),
+    saveText: jest.fn(),
+    downloadToCache: jest.fn(),
+    listFolders: jest.fn().mockResolvedValue([]),
+    ...overrides,
+  };
+}
+
+function makeLinxApp(
+  overrides: Partial<LinxChatAppState> = {},
+): LinxAppState {
+  return {
+    chat: makeAppState(overrides),
+    files: makeFilesState(),
+    podRoot: overrides.session ? 'https://alice.example/' : null,
+    removeTemporaryFile: jest.fn().mockResolvedValue(undefined),
+  };
+}
+
+function pressableFor(
+  node: ReactTestRenderer.ReactTestInstance,
+): ReactTestRenderer.ReactTestInstance {
+  let current: ReactTestRenderer.ReactTestInstance | null = node;
+  while (current && typeof current.props.onPress !== 'function') {
+    current = current.parent;
+  }
+  if (!current) {
+    throw new Error('Expected an ancestor Pressable.');
+  }
+  return current;
+}
+
 test('renders login screen when unauthenticated', async () => {
-  mockedUseLinxChatApp.mockReturnValue(makeAppState());
+  mockedUseLinxApp.mockReturnValue(makeLinxApp());
 
   let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
   await ReactTestRenderer.act(async () => {
@@ -75,8 +166,8 @@ test('renders login screen when unauthenticated', async () => {
 });
 
 test('renders chat screen after restore', async () => {
-  mockedUseLinxChatApp.mockReturnValue(
-    makeAppState({
+  mockedUseLinxApp.mockReturnValue(
+    makeLinxApp({
       phase: 'ready',
       session: {
         issuerUrl: 'https://id.undefineds.co/',
@@ -101,6 +192,129 @@ test('renders chat screen after restore', async () => {
   });
 
   expect(renderer!.root.findByProps({ children: 'Saved Thread' })).toBeTruthy();
+  expect(renderer!.root.findByProps({ children: 'Files' })).toBeTruthy();
+  await ReactTestRenderer.act(async () => {
+    renderer!.unmount();
+  });
+});
+
+test('opens Files from the authenticated bottom tab', async () => {
+  mockedUseLinxApp.mockReturnValue(
+    makeLinxApp({
+      phase: 'ready',
+      session: {
+        issuerUrl: 'https://id.undefineds.co/',
+        clientId: 'client',
+        webId: 'https://alice.example/profile/card#me',
+        accessToken: 'token',
+        refreshToken: 'refresh',
+        accessTokenExpirationDate: new Date(
+          Date.now() + 60_000,
+        ).toISOString(),
+      },
+    }),
+  );
+
+  let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
+  await ReactTestRenderer.act(async () => {
+    renderer = ReactTestRenderer.create(<App />);
+  });
+  await ReactTestRenderer.act(async () => {
+    renderer!.root
+      .findByProps({ accessibilityLabel: 'Files, tab, 2 of 2' })
+      .props.onPress();
+  });
+
+  expect(
+    renderer!.root.findByProps({ children: 'This folder is empty' }),
+  ).toBeTruthy();
+  await ReactTestRenderer.act(async () => {
+    renderer!.unmount();
+  });
+});
+
+test('keeps preview cache until app cleanup but removes exported cache immediately', async () => {
+  const entry: PodFileEntry = {
+    id: 'https://alice.example/photo.png',
+    url: 'https://alice.example/photo.png',
+    name: 'photo.png',
+    kind: 'resource',
+    metadata: { mimeType: 'image/png', byteCount: 42 },
+  };
+  const localUri = 'file:///protected-cache/photo.png';
+  const downloadToCache = jest.fn().mockResolvedValue(localUri);
+  const removeTemporaryFile = jest.fn().mockResolvedValue(undefined);
+  const files = makeFilesState({
+    entries: [entry],
+    visibleEntries: [entry],
+    entryForUrl: jest.fn((url: string) =>
+      url === entry.url ? entry : undefined,
+    ),
+    downloadToCache,
+  });
+  const app = makeLinxApp({
+    phase: 'ready',
+    session: {
+      issuerUrl: 'https://id.undefineds.co/',
+      clientId: 'client',
+      webId: 'https://alice.example/profile/card#me',
+      accessToken: 'token',
+      refreshToken: 'refresh',
+      accessTokenExpirationDate: new Date(
+        Date.now() + 60_000,
+      ).toISOString(),
+    },
+  });
+  app.files = files;
+  app.removeTemporaryFile = removeTemporaryFile;
+  mockedUseLinxApp.mockReturnValue(app);
+  const mockedPreview = previewCachedFile as jest.MockedFunction<
+    typeof previewCachedFile
+  >;
+  const mockedExport = exportCachedFile as jest.MockedFunction<
+    typeof exportCachedFile
+  >;
+  mockedPreview.mockClear();
+  mockedExport.mockClear();
+
+  let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
+  await ReactTestRenderer.act(async () => {
+    renderer = ReactTestRenderer.create(<App />);
+  });
+  await ReactTestRenderer.act(async () => {
+    renderer!.root
+      .findByProps({ accessibilityLabel: 'Files, tab, 2 of 2' })
+      .props.onPress();
+    await Promise.resolve();
+  });
+  await ReactTestRenderer.act(async () => {
+    renderer!.root
+      .findByProps({ accessibilityLabel: 'Open file photo.png' })
+      .props.onPress();
+    await Promise.resolve();
+  });
+
+  await ReactTestRenderer.act(async () => {
+    pressableFor(
+      renderer!.root.findByProps({ children: 'Preview' }),
+    ).props.onPress();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(mockedPreview).toHaveBeenCalledWith(localUri, entry);
+  expect(removeTemporaryFile).not.toHaveBeenCalled();
+
+  await ReactTestRenderer.act(async () => {
+    pressableFor(
+      renderer!.root.findByProps({ children: 'Export' }),
+    ).props.onPress();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(mockedExport).toHaveBeenCalledWith(localUri, entry);
+  expect(removeTemporaryFile).toHaveBeenCalledTimes(1);
+  expect(removeTemporaryFile).toHaveBeenCalledWith(localUri);
+
   await ReactTestRenderer.act(async () => {
     renderer!.unmount();
   });
@@ -108,8 +322,8 @@ test('renders chat screen after restore', async () => {
 
 test('chat composer sends entered text', async () => {
   const sendMessage = jest.fn().mockResolvedValue(undefined);
-  mockedUseLinxChatApp.mockReturnValue(
-    makeAppState({
+  mockedUseLinxApp.mockReturnValue(
+    makeLinxApp({
       phase: 'ready',
       sendMessage,
       session: {
@@ -143,8 +357,8 @@ test('chat composer sends entered text', async () => {
 
 test('new chat action clears the current selection through app state', async () => {
   const newChat = jest.fn().mockResolvedValue(undefined);
-  mockedUseLinxChatApp.mockReturnValue(
-    makeAppState({
+  mockedUseLinxApp.mockReturnValue(
+    makeLinxApp({
       phase: 'ready',
       newChat,
       session: {
@@ -181,8 +395,8 @@ test('new chat action clears the current selection through app state', async () 
 
 test('error banner can be dismissed from chat screen', async () => {
   const clearError = jest.fn();
-  mockedUseLinxChatApp.mockReturnValue(
-    makeAppState({
+  mockedUseLinxApp.mockReturnValue(
+    makeLinxApp({
       phase: 'ready',
       clearError,
       errorMessage: 'Cached Pod data is visible.',

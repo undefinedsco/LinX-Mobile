@@ -68,23 +68,39 @@ export function requestInputToUrl(input: Parameters<typeof fetch>[0]): string {
 
 export function withTimeoutSignal(
   timeoutMs: number,
-  signal?: AbortSignal,
-): { signal: AbortSignal; cleanup: () => void } {
+  ...signals: Array<AbortSignal | undefined>
+): {
+  signal: AbortSignal;
+  didTimeout: () => boolean;
+  cleanup: () => void;
+} {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    if (controller.signal.aborted) {
+      return;
+    }
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   const abort = () => controller.abort();
 
-  if (signal?.aborted) {
+  if (signals.some(signal => signal?.aborted)) {
     controller.abort();
   } else {
-    signal?.addEventListener('abort', abort, { once: true });
+    signals.forEach(signal =>
+      signal?.addEventListener('abort', abort, { once: true }),
+    );
   }
 
   return {
     signal: controller.signal,
+    didTimeout: () => timedOut,
     cleanup: () => {
       clearTimeout(timeout);
-      signal?.removeEventListener('abort', abort);
+      signals.forEach(signal =>
+        signal?.removeEventListener('abort', abort),
+      );
     },
   };
 }
