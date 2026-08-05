@@ -1,5 +1,6 @@
 import AppAuth
 import Foundation
+import UndefinedsModels
 import XCTest
 @testable import LinXApple
 
@@ -128,7 +129,11 @@ final class PodFilesXpodIntegrationTests: XCTestCase {
         )
         let storedMetadata = StoredAuthSessionMetadata(
             webID: webID,
-            clientID: "linx-apple-files-integration"
+            clientID: "linx-apple-files-integration",
+            issuer: "https://integration.invalid/",
+            storageCandidates: [configuration.podURL.absoluteString],
+            selectedPodRootURI: configuration.podURL.absoluteString,
+            storageBindingSource: .solidStorage
         )
         try keychain.saveSessionMetadata(storedMetadata)
 
@@ -136,6 +141,15 @@ final class PodFilesXpodIntegrationTests: XCTestCase {
             keychain: keychain,
             accessTokenAction: { _, _, completion in
                 completion(configuration.accessToken, nil)
+            },
+            storageDiscoveryHandler: { _, _, _ in
+                PodStorageBindingDiscovery(
+                    candidates: [configuration.podURL.absoluteString],
+                    selection: .selected(FilesStorageBinding(
+                        rootUri: configuration.podURL.absoluteString,
+                        source: .solidStorage
+                    ))
+                )
             }
         )
         await authController.restore()
@@ -160,6 +174,103 @@ final class PodFilesXpodIntegrationTests: XCTestCase {
         XCTAssertEqual(authController.session?.webID, webID)
         XCTAssertNotNil(try keychain.loadAuthState())
         XCTAssertEqual(try keychain.loadSessionMetadata(), storedMetadata)
+    }
+
+    @MainActor
+    func testApprovesReactNativeStagedWorkflowAgainstSelfBootstrappedXpod() async throws {
+        let configuration = try IntegrationConfiguration.load()
+        let fixture = try XCTUnwrap(configuration.crossClient)
+        let auth = IntegrationAuthProvider(accessToken: configuration.accessToken)
+        let repository = PodFileRepository(
+            podRootURL: configuration.podURL,
+            authProvider: auth
+        )
+        let client = AuthenticatedPodHTTPClient(
+            authProvider: auth,
+            podRootURL: configuration.podURL
+        )
+        let transport = AppleFilesWorkflowTransport(
+            client: client,
+            podRootURL: configuration.podURL
+        )
+
+        let approved = try await loadProposal(fixture.approveProposalURI, transport: transport)
+        let approvedResult = try await FilesWorkflow.approve(
+            approved,
+            podRootURI: configuration.podURL.absoluteString,
+            actorWebID: fixture.actorWebID,
+            transport: transport,
+            decidedAt: fixture.approveDecidedAt
+        )
+        XCTAssertEqual(approvedResult.status, .applied)
+
+        let rejected = try await loadProposal(fixture.rejectProposalURI, transport: transport)
+        try await FilesWorkflow.reject(
+            rejected,
+            podRootURI: configuration.podURL.absoluteString,
+            actorWebID: fixture.actorWebID,
+            transport: transport,
+            decidedAt: fixture.rejectDecidedAt
+        )
+
+        let wac = try await loadProposal(fixture.wacProposalURI, transport: transport)
+        let recordingWACTransport = RecordingIntegrationWorkflowTransport(transport)
+        let wacResult = try await FilesWorkflow.approve(
+            wac,
+            podRootURI: configuration.podURL.absoluteString,
+            actorWebID: fixture.actorWebID,
+            transport: recordingWACTransport,
+            decidedAt: fixture.wacDecidedAt
+        )
+        let wacWrites = await recordingWACTransport.writes(to: fixture.wacURI)
+        XCTAssertEqual(
+            wacResult.status,
+            .applied,
+            "WAC operations: \(wacResult.operations); writes: \(wacWrites)"
+        )
+
+        let acrBeforeReview = try await transport.readResource(fixture.acrURI)
+        let acr = try await loadProposal(fixture.acrProposalURI, transport: transport)
+        let acrResult = try await FilesWorkflow.approve(
+            acr,
+            podRootURI: configuration.podURL.absoluteString,
+            actorWebID: fixture.actorWebID,
+            transport: transport,
+            decidedAt: fixture.acrDecidedAt
+        )
+        XCTAssertEqual(acrResult.status, .reviewed)
+        XCTAssertEqual(acrResult.operations.first?.state, .reviewedNoWrite)
+        let acrAfterReview = try await transport.readResource(fixture.acrURI)
+        XCTAssertEqual(acrAfterReview.status, acrBeforeReview.status)
+        XCTAssertEqual(acrAfterReview.content, acrBeforeReview.content)
+        XCTAssertEqual(acrAfterReview.etag, acrBeforeReview.etag)
+
+        let canonical = try await transport.readResource(fixture.targetURI)
+        XCTAssertEqual(canonical.content, fixture.expectedContent)
+        let wacPolicy = try await transport.readResource(fixture.wacURI)
+        XCTAssertTrue(wacPolicy.content.contains(fixture.actorWebID))
+
+        let favorites = try await FilesFavoriteService(
+            repository: repository,
+            client: client
+        ).list()
+        XCTAssertTrue(favorites.contains { favorite in
+            favorite.targetUri == fixture.targetURI
+                && favorite.scene.resourceUri == fixture.targetURI
+        })
+        XCTAssertTrue(auth.expiredMessages.isEmpty)
+    }
+
+    @MainActor
+    private func loadProposal(
+        _ uri: String,
+        transport: AppleFilesWorkflowTransport
+    ) async throws -> FilesProposal {
+        let resource = try await transport.readResource(uri)
+        XCTAssertTrue(200 ..< 300 ~= resource.status)
+        return try XCTUnwrap(
+            FilesWorkflow.parseProposal(resource.content, resourceURI: uri)
+        )
     }
 
     private func makeAuthState(accessToken: String) throws -> OIDAuthState {
@@ -213,6 +324,7 @@ private struct IntegrationConfiguration {
     let podURL: URL
     let deniedPodURL: URL
     let accessToken: String
+    let crossClient: CrossClientFixture?
 
     static func load(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Self {
         guard environment["LINX_XPOD_INTEGRATION"] == "1" else {
@@ -234,12 +346,38 @@ private struct IntegrationConfiguration {
             throw IntegrationConfigurationError.missingRuntimeConfiguration
         }
 
+        let crossClient: CrossClientFixture?
+        if let encodedFixture = environment["LINX_XPOD_CROSS_CLIENT_FIXTURE"],
+           let data = encodedFixture.data(using: .utf8)
+        {
+            crossClient = try JSONDecoder().decode(CrossClientFixture.self, from: data)
+        } else {
+            crossClient = nil
+        }
+
         return Self(
             podURL: podURL,
             deniedPodURL: deniedPodURL,
-            accessToken: accessToken
+            accessToken: accessToken,
+            crossClient: crossClient
         )
     }
+}
+
+private struct CrossClientFixture: Codable {
+    let actorWebID: String
+    let targetURI: String
+    let expectedContent: String
+    let approveProposalURI: String
+    let approveDecidedAt: String
+    let rejectProposalURI: String
+    let rejectDecidedAt: String
+    let wacProposalURI: String
+    let wacDecidedAt: String
+    let wacURI: String
+    let acrProposalURI: String
+    let acrDecidedAt: String
+    let acrURI: String
 }
 
 private enum IntegrationConfigurationError: LocalizedError {
@@ -247,6 +385,32 @@ private enum IntegrationConfigurationError: LocalizedError {
 
     var errorDescription: String? {
         "The xpod integration runner did not provide a complete ephemeral test configuration."
+    }
+}
+
+private actor RecordingIntegrationWorkflowTransport: FilesWorkflowTransport {
+    private let upstream: any FilesWorkflowTransport
+    private var inputs: [FilesWorkflowWriteInput] = []
+
+    init(_ upstream: any FilesWorkflowTransport) {
+        self.upstream = upstream
+    }
+
+    func readResource(_ uri: String) async throws -> FilesWorkflowReadResult {
+        try await upstream.readResource(uri)
+    }
+
+    func writeResource(_ input: FilesWorkflowWriteInput) async throws -> FilesWorkflowWriteResult {
+        inputs.append(input)
+        return try await upstream.writeResource(input)
+    }
+
+    func ensureParentContainers(of uri: String) async throws {
+        try await upstream.ensureParentContainers(of: uri)
+    }
+
+    func writes(to uri: String) -> [FilesWorkflowWriteInput] {
+        inputs.filter { $0.uri == uri }
     }
 }
 

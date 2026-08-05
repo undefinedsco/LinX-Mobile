@@ -45,18 +45,45 @@ struct FilesScene: View {
 
 private struct FilesPhoneScene: View {
     @ObservedObject var viewModel: FilesExperienceModel
+    @State private var isShowingTree = false
 
     var body: some View {
         NavigationStack(path: $viewModel.navigationPath) {
-            FilesBrowserView(viewModel: viewModel, presentation: .phone)
+            FilesBrowserView(
+                viewModel: viewModel,
+                presentation: .phone,
+                onShowTree: { isShowingTree = true }
+            )
                 .navigationDestination(for: FilesRoute.self) { route in
                     switch route {
                     case .container:
-                        FilesBrowserView(viewModel: viewModel, presentation: .phone)
+                        FilesBrowserView(
+                            viewModel: viewModel,
+                            presentation: .phone,
+                            onShowTree: { isShowingTree = true }
+                        )
                     case .resource(let url):
                         FilesResourceDetail(viewModel: viewModel, source: url)
+                    case .pendingChanges:
+                        FilesPendingChangesView(viewModel: viewModel)
                     }
                 }
+        }
+        .sheet(isPresented: $isShowingTree) {
+            NavigationStack {
+                FilesDirectorySidebar(
+                    viewModel: viewModel,
+                    pushesFavoriteResource: true,
+                    onNavigate: { isShowingTree = false }
+                )
+                .navigationTitle("Explorer")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { isShowingTree = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
         }
     }
 }
@@ -66,10 +93,10 @@ private struct FilesSplitScene: View {
 
     var body: some View {
         NavigationSplitView {
-            FilesDirectorySidebar(viewModel: viewModel)
+            FilesDirectorySidebar(viewModel: viewModel, pushesFavoriteResource: false)
                 .navigationTitle("Files")
         } content: {
-            FilesBrowserView(viewModel: viewModel, presentation: .split)
+            FilesBrowserView(viewModel: viewModel, presentation: .split, onShowTree: nil)
                 .navigationTitle(currentTitle)
         } detail: {
             if let selectedURL = viewModel.selectedEntryURL {
@@ -95,41 +122,160 @@ private struct FilesSplitScene: View {
 
 private struct FilesDirectorySidebar: View {
     @ObservedObject var viewModel: FilesExperienceModel
+    let pushesFavoriteResource: Bool
+    var onNavigate: (() -> Void)?
 
     var body: some View {
         List {
-            Section("Location") {
-                ForEach(viewModel.breadcrumbContainers, id: \.self) { container in
-                    let index = viewModel.breadcrumbContainers.firstIndex(of: container) ?? 0
-                    Button {
-                        viewModel.selectContainer(at: index)
-                    } label: {
-                        Label(
-                            index == 0 ? "Pod" : PodFileURL.displayName(for: container),
-                            systemImage: index == 0 ? "externaldrive.connected.to.line.below" : "folder"
-                        )
+            Section {
+                Picker("Scope", selection: $viewModel.primaryScope) {
+                    ForEach(FilesPrimaryScope.allCases) { scope in
+                        Text(scope.title).tag(scope)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(container == viewModel.currentContainerURL ? LinxChatPalette.accent : .primary)
                 }
+                .pickerStyle(.segmented)
+
+                Button {
+                    if pushesFavoriteResource {
+                        viewModel.navigationPath.append(.pendingChanges)
+                    } else {
+                        viewModel.presentedSheet = .pendingChanges
+                    }
+                    onNavigate?()
+                } label: {
+                    HStack {
+                        Label("Pending Changes", systemImage: "tray.full.fill")
+                        Spacer()
+                        if viewModel.pendingProposalCount > 0 {
+                            Text("\(viewModel.pendingProposalCount)")
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(LinxChatPalette.accent.opacity(0.14), in: Capsule())
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
             }
 
-            let folders = viewModel.visibleEntries.filter(\.isContainer)
-            if folders.isEmpty == false {
-                Section("Folders") {
-                    ForEach(folders) { entry in
+            if viewModel.favorites.isEmpty == false {
+                Section("Favorites") {
+                    ForEach(viewModel.favorites, id: \.id) { favorite in
                         Button {
-                            viewModel.enterContainer(entry.url)
+                            viewModel.openFavorite(favorite, pushesResource: pushesFavoriteResource)
+                            onNavigate?()
                         } label: {
-                            Label(entry.name, systemImage: "folder.fill")
+                            Label(favorite.title, systemImage: "star.fill")
                                 .lineLimit(1)
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
+
+            Section("Pod Tree") {
+                ForEach(filteredTreeRoots) { node in
+                    FilesTreeBranch(node: node, viewModel: viewModel, onNavigate: onNavigate)
+                }
+            }
+
+            if viewModel.breadcrumbContainers.count > 1 {
+                Section("Breadcrumb") {
+                    ForEach(viewModel.breadcrumbContainers, id: \.self) { container in
+                        let index = viewModel.breadcrumbContainers.firstIndex(of: container) ?? 0
+                        Button {
+                            viewModel.selectContainer(at: index)
+                            onNavigate?()
+                        } label: {
+                            Label(
+                                index == 0 ? "Pod" : PodFileURL.displayName(for: container),
+                                systemImage: index == 0 ? "externaldrive.connected.to.line.below" : "folder"
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(container == viewModel.currentContainerURL ? LinxChatPalette.accent : .primary)
+                    }
+                }
+            }
         }
         .listStyle(.sidebar)
+        .searchable(text: $viewModel.treeSearchText, prompt: "Search loaded folders")
+    }
+
+    private var filteredTreeRoots: [FilesTreeNode] {
+        let query = viewModel.treeSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.isEmpty == false else { return viewModel.treeRootNodes }
+        return viewModel.treeRootNodes.filter { node in
+            node.title.localizedCaseInsensitiveContains(query)
+                || viewModel.treeChildren[node.id]?.contains(where: {
+                    $0.name.localizedCaseInsensitiveContains(query)
+                }) == true
+        }
+    }
+}
+
+private struct FilesTreeBranch: View {
+    let node: FilesTreeNode
+    @ObservedObject var viewModel: FilesExperienceModel
+    var onNavigate: (() -> Void)?
+
+    @State private var isExpanded = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            if viewModel.treeLoading.contains(node.id) {
+                ProgressView()
+                    .controlSize(.small)
+            } else if let error = viewModel.treeErrors[node.id] {
+                Button("Retry: \(error.localizedDescription)") {
+                    Task { await viewModel.loadTreeChildren(node.id, force: true) }
+                }
+                .font(.caption)
+            } else if children.isEmpty {
+                Text("No subfolders")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(children) { entry in
+                    FilesTreeBranch(
+                        node: FilesTreeNode(
+                            url: entry.url,
+                            title: entry.name,
+                            systemImage: "folder.fill"
+                        ),
+                        viewModel: viewModel,
+                        onNavigate: onNavigate
+                    )
+                }
+            }
+        } label: {
+            Button {
+                viewModel.selectTreeContainer(node.id)
+                onNavigate?()
+            } label: {
+                Label(node.title, systemImage: node.systemImage)
+                    .lineLimit(1)
+                    .foregroundStyle(node.id == viewModel.currentContainerURL ? LinxChatPalette.accent : .primary)
+            }
+            .buttonStyle(.plain)
+        }
+        .onChange(of: isExpanded) { _, expanded in
+            guard expanded else { return }
+            Task { await viewModel.loadTreeChildren(node.id) }
+        }
+        .task(id: viewModel.treeSearchText) {
+            guard viewModel.treeSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
+                return
+            }
+            await viewModel.loadTreeChildren(node.id)
+        }
+    }
+
+    private var children: [PodFileEntry] {
+        let values = viewModel.treeChildren[node.id] ?? []
+        let query = viewModel.treeSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.isEmpty == false else { return values }
+        return values.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
 }
 
@@ -139,9 +285,10 @@ private enum FilesBrowserPresentation: Equatable {
 }
 
 private struct FilesBrowserView: View {
-    @Environment(\.editMode) private var editMode
     @ObservedObject var viewModel: FilesExperienceModel
     let presentation: FilesBrowserPresentation
+    let onShowTree: (() -> Void)?
+    @State private var isSelecting = false
 
     var body: some View {
         Group {
@@ -154,7 +301,7 @@ private struct FilesBrowserView: View {
                     ProgressView("Loading files…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    fileList
+                    fileCollection
                 }
             case .failed(let error) where viewModel.entries.isEmpty:
                 ContentUnavailableView {
@@ -176,14 +323,18 @@ private struct FilesBrowserView: View {
                             ? "Create a folder or upload a file to get started."
                             : "No item in this folder matches your search.")
                     } actions: {
-                        if viewModel.searchText.isEmpty, let container = viewModel.currentContainerURL {
+                        if viewModel.searchText.isEmpty,
+                           viewModel.primaryScope == .all,
+                           let container = viewModel.currentContainerURL {
                             Button("Create Folder") {
                                 viewModel.presentedSheet = .createFolder(container: container)
                             }
+                        } else if viewModel.primaryScope != .all {
+                            Button("Show All Files") { viewModel.primaryScope = .all }
                         }
                     }
                 } else {
-                    fileList
+                    fileCollection
                 }
             }
         }
@@ -194,10 +345,39 @@ private struct FilesBrowserView: View {
             await viewModel.refresh()
         }
         .toolbar {
+            if let onShowTree {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: onShowTree) {
+                        Image(systemName: "sidebar.left")
+                    }
+                    .accessibilityLabel("Open folder tree")
+                }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                FilesSortMenu(viewModel: viewModel)
-                EditButton()
+                Button(isSelecting ? "Done" : "Edit") {
+                    isSelecting.toggle()
+                    if isSelecting == false {
+                        viewModel.selectedURLs.removeAll()
+                    }
+                }
                 FilesAddMenu(viewModel: viewModel)
+                Button {
+                    if presentation == .phone {
+                        viewModel.navigationPath.append(.pendingChanges)
+                    } else {
+                        viewModel.presentedSheet = .pendingChanges
+                    }
+                } label: {
+                    Image(systemName: viewModel.pendingProposalCount > 0 ? "tray.full.fill" : "tray")
+                }
+                .accessibilityLabel("Pending changes: \(viewModel.pendingProposalCount)")
+                FilesLayoutMenu(viewModel: viewModel)
+                FilesSortMenu(viewModel: viewModel)
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if isEditing == false {
+                FilesBrowserControls(viewModel: viewModel)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -215,28 +395,28 @@ private struct FilesBrowserView: View {
         }
     }
 
+    @ViewBuilder
+    private var fileCollection: some View {
+        if viewModel.layoutMode == .grid {
+            fileGrid
+        } else {
+            fileList
+        }
+    }
+
     private var fileList: some View {
         List {
             ForEach(viewModel.visibleEntries) { entry in
-                Button {
-                    if isEditing {
-                        viewModel.toggleSelection(entry)
-                    } else if presentation == .split {
-                        if entry.isContainer {
-                            viewModel.enterContainer(entry.url)
-                        } else {
-                            viewModel.selectedEntryURL = entry.url
-                        }
-                    } else {
-                        viewModel.open(entry)
-                    }
-                } label: {
+                Button { handleOpen(entry) } label: {
                     HStack(spacing: 10) {
                         if isEditing {
                             Image(systemName: viewModel.selectedURLs.contains(entry.url) ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(viewModel.selectedURLs.contains(entry.url) ? LinxChatPalette.accent : .secondary)
                         }
-                        PodFileRow(entry: entry)
+                        PodFileRow(
+                            entry: entry,
+                            isFavorite: viewModel.favoriteTargetURIs.contains(entry.url.absoluteString)
+                        )
                     }
                     .contentShape(Rectangle())
                 }
@@ -250,20 +430,88 @@ private struct FilesBrowserView: View {
         .listStyle(.plain)
     }
 
+    private var fileGrid: some View {
+        ScrollView {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 132, maximum: 190), spacing: 12)],
+                spacing: 12
+            ) {
+                ForEach(viewModel.visibleEntries) { entry in
+                    Button { handleOpen(entry) } label: {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .top) {
+                                Image(systemName: entry.contentKind.symbolName)
+                                    .font(.system(size: 34, weight: .light))
+                                    .foregroundStyle(entry.isContainer ? LinxChatPalette.accent : entry.contentKind.tint)
+                                Spacer()
+                                if isEditing {
+                                    Image(systemName: viewModel.selectedURLs.contains(entry.url) ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(viewModel.selectedURLs.contains(entry.url) ? LinxChatPalette.accent : .secondary)
+                                } else if viewModel.favoriteTargetURIs.contains(entry.url.absoluteString) {
+                                    Image(systemName: "star.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(.yellow)
+                                }
+                            }
+                            Text(entry.name)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(entry.contentKind.displayName)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(12)
+                        .frame(minHeight: 132, alignment: .topLeading)
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                        .overlay {
+                            if viewModel.selectedURLs.contains(entry.url) {
+                                RoundedRectangle(cornerRadius: 14)
+                                    .stroke(LinxChatPalette.accent, lineWidth: 2)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        FilesEntryContextMenu(entry: entry, viewModel: viewModel)
+                    }
+                    .accessibilityIdentifier("files.grid.\(entry.url.absoluteString)")
+                }
+            }
+            .padding(12)
+        }
+    }
+
     private var title: String {
         guard let current = viewModel.currentContainerURL,
               current != viewModel.rootURL
-        else { return "Files" }
+        else { return viewModel.primaryScope == .all ? "Files" : viewModel.primaryScope.title }
         return PodFileURL.displayName(for: current)
     }
 
     private var isEditing: Bool {
-        editMode?.wrappedValue.isEditing == true
+        isSelecting
+    }
+
+    private func handleOpen(_ entry: PodFileEntry) {
+        if isEditing {
+            viewModel.toggleSelection(entry)
+        } else if presentation == .split {
+            if entry.isContainer {
+                viewModel.enterContainer(entry.url)
+            } else {
+                viewModel.selectedEntryURL = entry.url
+            }
+        } else {
+            viewModel.open(entry)
+        }
     }
 }
 
 private struct PodFileRow: View {
     let entry: PodFileEntry
+    let isFavorite: Bool
 
     var body: some View {
         HStack(spacing: 12) {
@@ -299,6 +547,12 @@ private struct PodFileRow: View {
             }
 
             Spacer(minLength: 8)
+            if isFavorite {
+                Image(systemName: "star.fill")
+                    .font(.caption)
+                    .foregroundStyle(.yellow)
+                    .accessibilityLabel("Favorite")
+            }
             if entry.isContainer {
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
@@ -306,6 +560,87 @@ private struct PodFileRow: View {
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+private struct FilesBrowserControls: View {
+    @ObservedObject var viewModel: FilesExperienceModel
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Picker("Files scope", selection: $viewModel.primaryScope) {
+                ForEach(FilesPrimaryScope.allCases) { scope in
+                    Text(scope.title).tag(scope)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Menu {
+                        filterButton("All Types", value: "")
+                        filterButton("Text", value: "text")
+                        filterButton("Media & PDF", value: "media")
+                        filterButton("Structured", value: "structured")
+                    } label: {
+                        Label(mimeLabel, systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                    .buttonStyle(.bordered)
+
+                    Menu {
+                        Button("All Tags") { viewModel.tagFilter = "" }
+                        ForEach(viewModel.availableTags, id: \.self) { tag in
+                            Button(tag) { viewModel.tagFilter = tag }
+                        }
+                    } label: {
+                        Label(viewModel.tagFilter.isEmpty ? "Tags" : viewModel.tagFilter, systemImage: "tag")
+                    }
+                    .buttonStyle(.bordered)
+
+                    if viewModel.mimeFilter.isEmpty == false || viewModel.tagFilter.isEmpty == false {
+                        Button("Clear") {
+                            viewModel.mimeFilter = ""
+                            viewModel.tagFilter = ""
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private var mimeLabel: String {
+        switch viewModel.mimeFilter {
+        case "text": "Text"
+        case "media": "Media"
+        case "structured": "Structured"
+        case "": "Type"
+        default: viewModel.mimeFilter
+        }
+    }
+
+    private func filterButton(_ title: String, value: String) -> some View {
+        Button(title) { viewModel.mimeFilter = value }
+    }
+}
+
+private struct FilesLayoutMenu: View {
+    @ObservedObject var viewModel: FilesExperienceModel
+
+    var body: some View {
+        Menu {
+            Picker("View", selection: $viewModel.layoutMode) {
+                Label("List", systemImage: "list.bullet").tag(FilesLayoutMode.list)
+                Label("Grid", systemImage: "square.grid.2x2").tag(FilesLayoutMode.grid)
+            }
+        } label: {
+            Image(systemName: viewModel.layoutMode == .list ? "list.bullet" : "square.grid.2x2")
+        }
+        .accessibilityLabel("File view layout")
     }
 }
 
@@ -361,6 +696,12 @@ private struct FilesAddMenu: View {
             } label: {
                 Label("Upload", systemImage: "square.and.arrow.up")
             }
+
+            Button {
+                present { .addWeb(container: $0) }
+            } label: {
+                Label("Add Web Source", systemImage: "link.badge.plus")
+            }
         } label: {
             Image(systemName: "plus")
         }
@@ -410,6 +751,23 @@ private struct FilesEntryContextMenu: View {
             viewModel.presentedSheet = .move(sources: [entry.url])
         } label: {
             Label("Move", systemImage: "folder")
+        }
+
+        Button {
+            Task { await viewModel.toggleFavorite(entry) }
+        } label: {
+            Label(
+                viewModel.favoriteTargetURIs.contains(entry.url.absoluteString)
+                    ? "Remove Favorite" : "Add Favorite",
+                systemImage: viewModel.favoriteTargetURIs.contains(entry.url.absoluteString)
+                    ? "star.slash" : "star"
+            )
+        }
+
+        Button {
+            viewModel.presentedSheet = .sidecars(source: entry.url)
+        } label: {
+            Label("Metadata & Access", systemImage: "sidebar.right")
         }
 
         Button {

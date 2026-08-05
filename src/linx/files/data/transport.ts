@@ -5,6 +5,7 @@ export type FilePodHTTPMethod =
   | 'HEAD'
   | 'POST'
   | 'PUT'
+  | 'PATCH'
   | 'DELETE'
   | 'MKCOL'
   | 'COPY'

@@ -39,12 +39,31 @@ export type TransferProgressEvent = {
   totalBytes: number;
 };
 
+export type TemporaryFileInspection = {
+  sourceHash: string;
+  byteCount: number;
+  text?: string;
+};
+
+export type DirectoryUploadEntry = {
+  localUri: string;
+  relativePath: string;
+  name: string;
+  mimeType?: string;
+  byteCount?: number;
+};
+
 export interface Spec extends TurboModule {
   download(request: DownloadRequest): Promise<TransferResult>;
   upload(request: UploadRequest): Promise<TransferResult>;
   cancel(requestId: string): void;
   removeTemporaryFile(localUri: string): Promise<boolean>;
+  inspectTemporaryFile(
+    localUri: string,
+    maxTextBytes: number,
+  ): Promise<TemporaryFileInspection>;
   clearTemporaryFiles(): Promise<number>;
+  enumerateDirectory(directoryUri: string): Promise<ReadonlyArray<DirectoryUploadEntry>>;
 
   readonly onTransferProgress: CodegenTypes.EventEmitter<TransferProgressEvent>;
 }

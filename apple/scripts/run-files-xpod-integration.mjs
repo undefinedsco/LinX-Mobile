@@ -7,12 +7,30 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawn } from 'node:child_process'
+import {
+  createFilesAccessProposal,
+  createFilesProposalBase,
+  createFilesSceneTarget,
+  filesFavoriteResourceUri,
+  filesWorkflowResourceUris,
+  parseFilesApprovalTurtle,
+  parseFilesAuditTurtle,
+  parseFilesFavoriteTurtle,
+  parseFilesInboxTurtle,
+  parseFilesProposalTurtle,
+  renderFilesFavoriteTurtle,
+  stageFilesProposalWorkflow,
+} from '@undefineds.co/models/files'
+import {
+  filesXpodTestEnvironment,
+  loadXpodTestRuntime,
+} from '../../scripts/load-xpod-test-runtime.mjs'
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url))
 const appleRoot = resolve(scriptDirectory, '..')
-const repositoryRoot = resolve(scriptDirectory, '../../../..')
+const mobileRoot = resolve(scriptDirectory, '../..')
 const runtimeModuleURL = pathToFileURL(
-  resolve(repositoryRoot, 'node_modules/@undefineds.co/xpod/dist/runtime/index.js'),
+  resolve(mobileRoot, 'node_modules/@undefineds.co/xpod/dist/runtime/index.js'),
 ).href
 
 const firstPort = 30_000
@@ -341,6 +359,338 @@ async function responseDiagnostic(response) {
   }
 }
 
+function requireIntegration(condition, message) {
+  if (!condition) throw new Error(message)
+}
+
+class ReactNativeWorkflowTransport {
+  constructor(podURL, accessToken) {
+    this.podURL = new URL(podURL)
+    this.accessToken = accessToken
+  }
+
+  async readResource(uri, signal) {
+    const response = await podRequest(uri, this.accessToken, { signal })
+    return {
+      status: response.status,
+      content: await response.text(),
+      contentType: response.headers.get('content-type'),
+      etag: response.headers.get('etag'),
+    }
+  }
+
+  async writeResource(input) {
+    const headers = { 'Content-Type': input.contentType }
+    if (input.ifMatch) headers['If-Match'] = input.ifMatch
+    if (input.ifNoneMatch) headers['If-None-Match'] = '*'
+    const response = await podRequest(input.uri, this.accessToken, {
+      method: input.method,
+      headers,
+      body: input.content,
+      signal: input.signal,
+    })
+    return {
+      status: response.status,
+      content: await response.text(),
+      etag: response.headers.get('etag'),
+    }
+  }
+
+  async ensureParentContainers(uri, signal) {
+    const resource = new URL(uri)
+    requireIntegration(
+      resource.origin === this.podURL.origin
+        && resource.pathname.startsWith(this.podURL.pathname),
+      'React Native workflow attempted to leave the selected Pod.',
+    )
+    const relative = resource.pathname.slice(this.podURL.pathname.length)
+    const parentSegments = relative.split('/').filter(Boolean).slice(0, -1)
+    let current = new URL(this.podURL)
+    for (const segment of parentSegments) {
+      current = new URL(`${encodeURIComponent(decodeURIComponent(segment))}/`, current)
+      const existing = await podRequest(current, this.accessToken, {
+        method: 'HEAD',
+        signal,
+      })
+      if (existing.ok) continue
+      requireIntegration(
+        existing.status === 404 || existing.status === 410,
+        `Workflow container HEAD failed (${existing.status}).`,
+      )
+      let created = await podRequest(current, this.accessToken, {
+        method: 'MKCOL',
+        headers: { 'If-None-Match': '*' },
+        signal,
+      })
+      if (created.status === 405 || created.status === 501) {
+        created = await podRequest(current, this.accessToken, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'text/turtle',
+            'If-None-Match': '*',
+            Link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
+          },
+          body: '<> a <http://www.w3.org/ns/ldp#BasicContainer> .',
+          signal,
+        })
+      }
+      requireIntegration(
+        created.ok || created.status === 412,
+        `Workflow container creation failed (${created.status}).`,
+      )
+    }
+  }
+}
+
+function crossClientAIProposal({
+  podURL,
+  targetURL,
+  baseEtag,
+  createdAt,
+  sequence,
+  label,
+  proposedContent,
+}) {
+  const base = createFilesProposalBase({
+    podRootUri: podURL.href,
+    category: 'ai',
+    label,
+    createdAt,
+    sequence,
+    baseEtag,
+    identityParts: [targetURL.href, proposedContent],
+  })
+  return {
+    ...base,
+    kind: 'ai-change-proposal',
+    operation: 'replace-content',
+    targetResourceUri: targetURL.href,
+    documentUri: null,
+    subject: null,
+    agentWebId: null,
+    summary: label,
+    diff: `- original\n+ ${proposedContent}`,
+    reason: 'React Native to Apple to Web acceptance',
+    proposedContent,
+  }
+}
+
+async function stageCrossClientFixture({ podURL: podValue, accessToken, actorWebID }) {
+  const podURL = new URL(podValue)
+  const suffix = `${Date.now()}-${randomInt(1_000_000)}`
+  const targetURL = new URL(`cross-client-${suffix}.txt`, podURL)
+  const wacURL = new URL(`${targetURL.href}.acl`)
+  const acrURL = new URL(`${targetURL.href}.acr`)
+  const expectedContent = `approved-by-apple-${suffix}`
+  const transport = new ReactNativeWorkflowTransport(podURL, accessToken)
+  const start = Date.now()
+  const approveDecidedAt = new Date(start + 1_000).toISOString()
+  const rejectDecidedAt = new Date(start + 2_000).toISOString()
+  const wacDecidedAt = new Date(start + 3_000).toISOString()
+  const acrDecidedAt = new Date(start + 4_000).toISOString()
+
+  const created = await podRequest(targetURL, accessToken, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'text/plain',
+      'If-None-Match': '*',
+    },
+    body: 'original',
+  })
+  requireIntegration(created.ok, `RN canonical seed failed (${created.status}).`)
+  const canonical = await transport.readResource(targetURL.href)
+  requireIntegration(canonical.etag, 'RN could not observe the canonical ETag.')
+
+  const approveProposal = crossClientAIProposal({
+    podURL,
+    targetURL,
+    baseEtag: canonical.etag,
+    createdAt: approveDecidedAt,
+    sequence: 1,
+    label: 'rn-apple-approve',
+    proposedContent: expectedContent,
+  })
+  const rejectProposal = crossClientAIProposal({
+    podURL,
+    targetURL,
+    baseEtag: canonical.etag,
+    createdAt: rejectDecidedAt,
+    sequence: 2,
+    label: 'rn-apple-reject',
+    proposedContent: `must-not-apply-${suffix}`,
+  })
+  const wacProposal = createFilesAccessProposal({
+    podRootUri: podURL.href,
+    label: 'rn-apple-wac',
+    sequence: 3,
+    createdAt: wacDecidedAt,
+    baseEtag: null,
+    ownerUri: targetURL.href,
+    activePolicyUri: wacURL.href,
+    targetPolicyUri: wacURL.href,
+    provider: 'acl',
+    audience: 'agent',
+    audienceRef: actorWebID,
+    role: 'editor',
+    modes: ['read', 'append', 'write'],
+    reason: 'Apply confirmed linked WAC policy in Apple',
+  })
+  const acrBeforeReview = await transport.readResource(acrURL.href)
+  const acrProposal = createFilesAccessProposal({
+    podRootUri: podURL.href,
+    label: 'rn-apple-acr',
+    sequence: 4,
+    createdAt: acrDecidedAt,
+    baseEtag: acrBeforeReview.etag,
+    ownerUri: targetURL.href,
+    activePolicyUri: acrURL.href,
+    targetPolicyUri: acrURL.href,
+    provider: 'acr',
+    audience: 'agent',
+    audienceRef: actorWebID,
+    role: 'editor',
+    modes: ['read', 'append', 'write'],
+    reason: 'Review ACP policy in Apple without canonical write',
+  })
+  for (const proposal of [approveProposal, rejectProposal, wacProposal, acrProposal]) {
+    await stageFilesProposalWorkflow({
+      proposal,
+      podRootUri: podURL.href,
+      transport,
+    })
+  }
+
+  const favoriteResourceURI = filesFavoriteResourceUri(podURL.href, targetURL.href)
+  const favorite = {
+    contractVersion: 1,
+    id: `${favoriteResourceURI}#favorite`,
+    targetUri: targetURL.href,
+    title: 'RN staged cross-client Resource',
+    scene: createFilesSceneTarget({
+      resourceUri: targetURL.href,
+      containerUri: podURL.href,
+    }),
+    createdAt: approveDecidedAt,
+  }
+  await transport.ensureParentContainers(favoriteResourceURI)
+  const favoriteWrite = await transport.writeResource({
+    uri: favoriteResourceURI,
+    method: 'PUT',
+    content: renderFilesFavoriteTurtle(favorite),
+    contentType: 'text/turtle',
+    ifNoneMatch: true,
+  })
+  requireIntegration(
+    favoriteWrite.status >= 200 && favoriteWrite.status < 300,
+    `RN Favorite staging failed (${favoriteWrite.status}).`,
+  )
+
+  return {
+    fixture: {
+      actorWebID,
+      targetURI: targetURL.href,
+      expectedContent,
+      approveProposalURI: approveProposal.proposalResourceUri,
+      approveDecidedAt,
+      rejectProposalURI: rejectProposal.proposalResourceUri,
+      rejectDecidedAt,
+      wacProposalURI: wacProposal.proposalResourceUri,
+      wacDecidedAt,
+      wacURI: wacURL.href,
+      acrProposalURI: acrProposal.proposalResourceUri,
+      acrDecidedAt,
+      acrURI: acrURL.href,
+    },
+    transport,
+    proposals: [
+      { value: approveProposal, decidedAt: approveDecidedAt, approval: 'approved', audit: 'approved' },
+      { value: rejectProposal, decidedAt: rejectDecidedAt, approval: 'rejected', audit: 'rejected' },
+      { value: wacProposal, decidedAt: wacDecidedAt, approval: 'approved', audit: 'approved' },
+      { value: acrProposal, decidedAt: acrDecidedAt, approval: 'approved', audit: 'approved' },
+    ],
+    favorite,
+    favoriteResourceURI,
+    acrBeforeReview,
+    cleanupURIs: [favoriteResourceURI, wacURL.href, targetURL.href],
+  }
+}
+
+async function verifyCrossClientFixture(staged) {
+  const { fixture, transport } = staged
+  const [canonical, wac, acr, favoriteResource] = await Promise.all([
+    transport.readResource(fixture.targetURI),
+    transport.readResource(fixture.wacURI),
+    transport.readResource(fixture.acrURI),
+    transport.readResource(staged.favoriteResourceURI),
+  ])
+  requireIntegration(
+    canonical.content === fixture.expectedContent,
+    'Web did not observe the canonical content approved by Apple.',
+  )
+  requireIntegration(
+    wac.status >= 200 && wac.status < 300 && wac.content.includes(fixture.actorWebID),
+    'Web did not observe the WAC policy applied by Apple.',
+  )
+  requireIntegration(
+    acr.status === staged.acrBeforeReview.status
+      && acr.content === staged.acrBeforeReview.content
+      && acr.etag === staged.acrBeforeReview.etag,
+    'Apple ACR review modified the canonical policy.',
+  )
+  requireIntegration(
+    parseFilesFavoriteTurtle(favoriteResource.content, staged.favoriteResourceURI)?.targetUri
+      === fixture.targetURI,
+    'Web did not observe the shared Favorite restored by Apple.',
+  )
+
+  for (const outcome of staged.proposals) {
+    const resources = filesWorkflowResourceUris({
+      podRootUri: transport.podURL.href,
+      proposalId: outcome.value.id,
+      decidedAt: outcome.decidedAt,
+    })
+    const [proposal, approval, audit, inbox, notification] = await Promise.all([
+      transport.readResource(outcome.value.proposalResourceUri),
+      transport.readResource(resources.approvalResourceUri),
+      transport.readResource(resources.auditResourceUri),
+      transport.readResource(resources.inboxResourceUri),
+      transport.readResource(resources.notificationResourceUri),
+    ])
+    requireIntegration(
+      parseFilesProposalTurtle(proposal.content, outcome.value.proposalResourceUri)?.id
+        === outcome.value.id,
+      'Apple changed or removed the immutable RN Proposal.',
+    )
+    requireIntegration(
+      parseFilesApprovalTurtle(approval.content, resources.approvalResourceUri)?.status
+        === outcome.approval,
+      `Web observed an inconsistent Approval for ${outcome.value.id}.`,
+    )
+    requireIntegration(
+      parseFilesAuditTurtle(audit.content, resources.auditResourceUri)?.decision
+        === outcome.audit,
+      `Web observed an inconsistent Audit for ${outcome.value.id}.`,
+    )
+    requireIntegration(
+      parseFilesInboxTurtle(inbox.content, resources.inboxResourceUri)?.proposalId
+        === outcome.value.id
+        && parseFilesInboxTurtle(
+          notification.content,
+          resources.notificationResourceUri,
+        )?.proposalId === outcome.value.id,
+      `Web observed inconsistent Inbox/Notification records for ${outcome.value.id}.`,
+    )
+  }
+}
+
+async function cleanupCrossClientFixture(staged) {
+  if (!staged) return
+  for (const uri of staged.cleanupURIs) {
+    await podRequest(uri, staged.transport.accessToken, { method: 'DELETE' })
+      .catch(() => undefined)
+  }
+}
+
 async function verifyPodAuthorization({ podURL, deniedPodURL, accessToken }) {
   const suffix = `${Date.now()}-${randomInt(1_000_000)}`
   const fileURL = new URL(`auth-probe-${suffix}.txt`, podURL)
@@ -423,7 +773,7 @@ async function verifyPodAuthorization({ podURL, deniedPodURL, accessToken }) {
 }
 
 async function startRuntime(runtimeRoot, seedConfigPath) {
-  const runtimeModule = await import(runtimeModuleURL)
+  const runtimeModule = await loadXpodTestRuntime(runtimeModuleURL)
   const startXpodRuntime = runtimeModule.startXpodRuntime
     ?? runtimeModule.default?.startXpodRuntime
   if (typeof startXpodRuntime !== 'function') {
@@ -446,6 +796,7 @@ async function startRuntime(runtimeRoot, seedConfigPath) {
         apiPort: ports.apiPort,
         logLevel: process.env.XPOD_TEST_LOG_LEVEL || 'error',
         shorthand: { seedConfig: seedConfigPath },
+        env: filesXpodTestEnvironment('linx-apple-files'),
       })
       return runtime
     } catch (error) {
@@ -515,7 +866,13 @@ async function runXCTest(options, runtimeRoot, environment) {
     'test',
     '--json', JSON.stringify(invocation),
     '--output', 'text',
-  ])
+  ], {
+    env: {
+      ...process.env,
+      DEVELOPER_DIR: process.env.DEVELOPER_DIR
+        ?? '/Applications/Xcode.app/Contents/Developer',
+    },
+  })
 }
 
 async function main() {
@@ -550,6 +907,7 @@ async function main() {
   ], null, 2)}\n`, { mode: 0o600 })
 
   let runtime
+  let stagedCrossClient
   try {
     console.log('Starting isolated xpod runtime…')
     runtime = await startRuntime(runtimeRoot, seedConfigPath)
@@ -583,15 +941,24 @@ async function main() {
       return
     }
 
+    console.log('Staging RN workflow resources for native Apple approval…')
+    stagedCrossClient = await stageCrossClientFixture({
+      podURL: pod.podURL,
+      accessToken,
+      actorWebID: pod.webID,
+    })
     console.log(`Running ${integrationTest} against the isolated Pod…`)
     await runXCTest(options, runtimeRoot, {
       LINX_XPOD_INTEGRATION: '1',
       LINX_XPOD_ACCESS_TOKEN: accessToken,
       LINX_XPOD_POD_URL: pod.podURL,
       LINX_XPOD_DENIED_POD_URL: deniedPodURL,
+      LINX_XPOD_CROSS_CLIENT_FIXTURE: JSON.stringify(stagedCrossClient.fixture),
     })
+    await verifyCrossClientFixture(stagedCrossClient)
     console.log('LinXApple Files xpod integration passed.')
   } finally {
+    await cleanupCrossClientFixture(stagedCrossClient)
     if (runtime) await runtime.stop().catch(() => undefined)
     await rm(runtimeRoot, { recursive: true, force: true })
   }

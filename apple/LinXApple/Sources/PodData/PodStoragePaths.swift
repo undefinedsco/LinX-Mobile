@@ -1,34 +1,6 @@
 import Foundation
 
 enum PodStoragePaths {
-    static func podBaseURL(forWebID webID: String) throws -> URL {
-        guard var components = URLComponents(string: webID) else {
-            throw LinxAppError.missingWebID
-        }
-
-        components.fragment = nil
-
-        if components.path.hasSuffix("/profile/card") {
-            components.path = String(components.path.dropLast("/profile/card".count))
-        } else {
-            components.path = components.path.replacingOccurrences(of: "/card", with: "")
-        }
-
-        guard let url = components.url else {
-            throw LinxAppError.missingWebID
-        }
-
-        if url.path.isEmpty {
-            var rootComponents = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            rootComponents?.path = "/"
-            return rootComponents?.url ?? url
-        }
-
-        return url.absoluteString.hasSuffix("/")
-            ? url
-            : URL(string: url.absoluteString + "/")!
-    }
-
     static func dataContainer(baseURL: URL) -> URL {
         baseURL.appendingPathComponent(LinxSharedContract.Resource.dataContainerName, isDirectory: true)
     }

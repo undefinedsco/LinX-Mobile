@@ -34,6 +34,7 @@ export const filesCopy = {
   newText: 'New Text File',
   newJSON: 'New JSON File',
   uploadFiles: 'Upload Files',
+  uploadFolder: 'Upload Folder',
   folderName: 'Folder name',
   fileName: 'File name',
   create: 'Create',

@@ -1,6 +1,8 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
+  type AppStateStatus,
   BackHandler,
   StyleSheet,
   Text,
@@ -12,6 +14,7 @@ import {
   DefaultTheme,
   NavigationContainer,
   useFocusEffect,
+  useIsFocused,
 } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import {
@@ -24,12 +27,16 @@ import { filesCopy } from '../files/copy';
 import {
   DocumentActionCancelledError,
   exportCachedFile,
+  pickUploadDirectoryCandidates,
   pickUploadCandidates,
   previewCachedFile,
+  releaseUploadCandidateAccess,
 } from '../files/platform/documentActions';
 import {
   FileDetailScreen,
   FilesBrowserScreen,
+  PendingChangesScreen,
+  StructuredResourceScreen,
   TextEditorScreen,
   type FilesStackParamList,
 } from '../files/ui';
@@ -65,13 +72,55 @@ function FilesBrowserRoute({
       return () => subscription.remove();
     }, [goBack]),
   );
+  useEffect(() => {
+    const target = app.files.restoredSceneTarget;
+    if (!target || app.files.loadState !== 'loaded') return;
+    if (target.resourceUri) {
+      const entry = app.files.entryForUrl(target.resourceUri);
+      if (entry) {
+        navigation.navigate(
+          entry.openMode === 'structured-data-table' ||
+          entry.openMode === 'locked-vocab-table'
+            ? 'StructuredResource'
+            : 'FileDetail',
+          {entryUrl: entry.url} as never,
+        );
+      }
+    }
+    app.files.consumeRestoredSceneTarget();
+  }, [
+    app.files,
+    app.files.loadState,
+    app.files.restoredSceneTarget,
+    navigation,
+  ]);
 
   return (
     <FilesBrowserScreen
       experience={app.files}
-      onOpenFile={entry =>
-        navigation.navigate('FileDetail', { entryUrl: entry.url })
-      }
+      onOpenFile={entry => {
+        app.files.setSceneResourceUrl(entry.url);
+        navigation.navigate(
+          entry.openMode === 'structured-data-table' || entry.openMode === 'locked-vocab-table'
+            ? 'StructuredResource'
+            : 'FileDetail',
+          { entryUrl: entry.url } as never,
+        );
+      }}
+      onOpenPendingChanges={app.filesWorkflows
+        ? () => navigation.navigate('PendingChanges')
+        : undefined}
+      sidecarService={app.filesWorkflows?.sidecars}
+      onAccessRequestStaged={() => {
+        app.files.refresh().catch(() => undefined);
+      }}
+      onImportSource={app.filesWorkflows
+        ? async input => {
+            const result = await app.filesWorkflows!.sourceImport.importSource(input);
+            await app.files.refresh();
+            return result;
+          }
+        : undefined}
       onPickUploadFiles={async () => {
         try {
           return await pickUploadCandidates();
@@ -82,6 +131,15 @@ function FilesBrowserRoute({
           throw error;
         }
       }}
+      onPickUploadDirectory={async () => {
+        try {
+          return await pickUploadDirectoryCandidates();
+        } catch (error) {
+          if (error instanceof DocumentActionCancelledError) return [];
+          throw error;
+        }
+      }}
+      onReleaseUploadAccess={releaseUploadCandidateAccess}
     />
   );
 }
@@ -113,6 +171,19 @@ function FilesNavigator({
 }: {
   app: LinxAppState;
 }) {
+  const isFocused = useIsFocused();
+  const [appState, setAppState] = useState<AppStateStatus>(AppState.currentState);
+  const approvalSubscription = app.filesWorkflows?.approvalSubscription;
+  const refreshFiles = app.files.refresh;
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', setAppState);
+    return () => subscription.remove();
+  }, []);
+  useEffect(() => {
+    if (!approvalSubscription || !isFocused || appState !== 'active') return;
+    return approvalSubscription.acquire(refreshFiles);
+  }, [approvalSubscription, appState, isFocused, refreshFiles]);
+
   const exportAndRelease = useCallback(
     async (
       entry: PodFileEntry,
@@ -160,7 +231,10 @@ function FilesNavigator({
               <FileDetailScreen
                 entry={entry}
                 experience={app.files}
-                onBack={navigation.goBack}
+                onBack={() => {
+                  app.files.setSceneResourceUrl();
+                  navigation.goBack();
+                }}
                 onEdit={selected =>
                   navigation.navigate('TextEditor', {
                     entryUrl: selected.url,
@@ -172,6 +246,49 @@ function FilesNavigator({
                 onPreview={(selected, localUri) =>
                   previewCachedFile(localUri, selected)
                 }
+              />
+            );
+          }}
+        </FilesStack.Screen>
+        <FilesStack.Screen name="StructuredResource">
+          {({
+            navigation,
+            route,
+          }: NativeStackScreenProps<FilesStackParamList, 'StructuredResource'>) => {
+            const entry = app.files.entryForUrl(route.params.entryUrl);
+            const workflows = app.filesWorkflows;
+            const webId = app.chat.session?.webId;
+            if (!entry || !workflows || !webId) {
+              return <MissingFile onBack={navigation.goBack} />;
+            }
+            return (
+              <StructuredResourceScreen
+                entry={entry}
+                onBack={() => {
+                  app.files.setSceneResourceUrl();
+                  navigation.goBack();
+                }}
+                service={workflows.structured}
+                viewStateStore={workflows.viewStateStore}
+                webId={webId}
+              />
+            );
+          }}
+        </FilesStack.Screen>
+        <FilesStack.Screen name="PendingChanges">
+          {({ navigation }: NativeStackScreenProps<FilesStackParamList, 'PendingChanges'>) => {
+            const workflows = app.filesWorkflows;
+            if (!workflows) return <MissingFile onBack={navigation.goBack} />;
+            return (
+              <PendingChangesScreen
+                onBack={navigation.goBack}
+                onInvalidated={() => {
+                  workflows.approvalSubscription.invalidateNow();
+                  app.files.refresh().catch(() => undefined);
+                }}
+                service={workflows.proposals}
+                subscribeToInvalidation={listener =>
+                  workflows.approvalSubscription.acquire(listener)}
               />
             );
           }}

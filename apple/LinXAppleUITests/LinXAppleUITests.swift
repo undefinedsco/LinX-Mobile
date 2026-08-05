@@ -34,7 +34,7 @@ final class LinXAppleUITests: XCTestCase {
     }
 
     @MainActor
-    func testPopulatedFilesBrowseFolderAndShowRDFDetail() {
+    func testPopulatedFilesBrowseFolderAndShowStructuredRDFTableAndRawSource() {
         let app = launchFilesApp(scenario: .populated)
         openFilesTab(in: app)
 
@@ -46,9 +46,15 @@ final class LinXAppleUITests: XCTestCase {
         XCTAssertTrue(profile.waitForExistence(timeout: 5))
         profile.tap()
 
-        XCTAssertTrue(app.buttons["View Source"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["RDF source"].exists)
-        XCTAssertTrue(app.staticTexts["URI, https://pod.example.test/alice/Documents/profile.ttl"].exists)
+        XCTAssertTrue(
+            app.descendants(matching: .any)["files.structured.table"].waitForExistence(timeout: 5)
+        )
+        let raw = app.buttons["Raw"]
+        XCTAssertTrue(raw.exists)
+        raw.tap()
+        let source = app.descendants(matching: .any)["files.structured.raw"]
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertTrue(source.label.contains("foaf:name \"Alice\""))
     }
 
     @MainActor

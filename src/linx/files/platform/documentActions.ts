@@ -2,11 +2,15 @@ import {
   errorCodes as pickerErrorCodes,
   isErrorWithCode as isPickerError,
   pick,
+  pickDirectory,
+  releaseSecureAccess,
   saveDocuments,
 } from '@react-native-documents/picker';
 import { viewDocument } from '@react-native-documents/viewer';
+import { Platform } from 'react-native';
 import { filesCopy, podFileErrorCopy } from '../copy';
 import type { PodFileEntry, UploadCandidate } from '../domain/types';
+import { podFileTransfer } from '../native/PodFileTransfer';
 
 export class DocumentActionCancelledError extends Error {
   constructor() {
@@ -62,6 +66,36 @@ export async function pickUploadCandidates(): Promise<UploadCandidate[]> {
     }
     throw error;
   }
+}
+
+export async function pickUploadDirectoryCandidates(): Promise<UploadCandidate[]> {
+  try {
+    const directory = await pickDirectory({
+      presentationStyle: 'pageSheet',
+      requestLongTermAccess: false,
+    });
+    const entries = await podFileTransfer.enumerateDirectory(directory.uri);
+    return entries.map(entry => ({
+      localUri: entry.localUri,
+      name: entry.name,
+      relativePath: entry.relativePath,
+      accessScopeUri: directory.uri,
+      mimeType: entry.mimeType,
+      byteCount: entry.byteCount,
+    }));
+  } catch (error) {
+    if (isCancelled(error)) throw new DocumentActionCancelledError();
+    throw error;
+  }
+}
+
+export async function releaseUploadCandidateAccess(
+  candidates: readonly UploadCandidate[],
+): Promise<void> {
+  const scopes = Array.from(new Set(candidates
+    .map(candidate => candidate.accessScopeUri)
+    .filter((value): value is string => Boolean(value))));
+  if (Platform.OS === 'ios' && scopes.length > 0) await releaseSecureAccess(scopes);
 }
 
 export async function previewCachedFile(

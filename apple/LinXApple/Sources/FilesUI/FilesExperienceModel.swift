@@ -1,8 +1,31 @@
 import Foundation
+import UndefinedsModels
 
 enum FilesRoute: Hashable {
     case container(URL)
     case resource(URL)
+    case pendingChanges
+}
+
+struct FilesTreeNode: Identifiable, Equatable, Sendable {
+    let id: URL
+    let title: String
+    let systemImage: String
+    let isWorkspace: Bool
+
+    init(url: URL, title: String, systemImage: String, isWorkspace: Bool = false) {
+        id = url
+        self.title = title
+        self.systemImage = systemImage
+        self.isWorkspace = isWorkspace
+    }
+}
+
+enum FilesLayoutMode: String, CaseIterable, Identifiable, Sendable {
+    case list
+    case grid
+
+    var id: Self { self }
 }
 
 enum FilesSheetDestination: Identifiable, Hashable {
@@ -14,6 +37,9 @@ enum FilesSheetDestination: Identifiable, Hashable {
     case editor(source: URL)
     case preview(source: URL)
     case upload(container: URL)
+    case addWeb(container: URL)
+    case pendingChanges
+    case sidecars(source: URL)
 
     var id: String {
         switch self {
@@ -33,6 +59,12 @@ enum FilesSheetDestination: Identifiable, Hashable {
             return "preview:\(source.absoluteString)"
         case .upload(let container):
             return "upload:\(container.absoluteString)"
+        case .addWeb(let container):
+            return "add-web:\(container.absoluteString)"
+        case .pendingChanges:
+            return "pending-changes"
+        case .sidecars(let source):
+            return "sidecars:\(source.absoluteString)"
         }
     }
 }
@@ -61,9 +93,26 @@ final class FilesExperienceModel: ObservableObject {
     @Published private(set) var isEnrichingMetadata = false
     @Published private(set) var isPerformingOperation = false
     @Published private(set) var uploadProgress: FilesUploadProgress?
+    @Published private(set) var favorites: [FilesFavoriteTarget] = []
+    @Published private(set) var pendingProposalCount = 0
+    @Published private(set) var approvalInvalidationVersion = 0
+    @Published private(set) var treeChildren: [URL: [PodFileEntry]] = [:]
+    @Published private(set) var treeLoading = Set<URL>()
+    @Published private(set) var treeErrors: [URL: PodFileError] = [:]
+    @Published var primaryScope: FilesPrimaryScope = .all {
+        didSet {
+            guard isResetting == false, primaryScope != oldValue else { return }
+            navigationPath = []
+            selectedEntryURL = nil
+            entries = []
+            scheduleCurrentContainerLoad()
+        }
+    }
+    @Published var layoutMode: FilesLayoutMode = .list
     @Published var navigationPath: [FilesRoute] = [] {
         didSet {
             guard isResetting == false, currentContainerURL != oldContainerURL(for: oldValue) else { return }
+            persistScene()
             selectedEntryURL = nil
             selectedURLs.removeAll()
             entries = []
@@ -71,9 +120,14 @@ final class FilesExperienceModel: ObservableObject {
             scheduleCurrentContainerLoad()
         }
     }
-    @Published var selectedEntryURL: URL?
+    @Published var selectedEntryURL: URL? {
+        didSet { persistScene() }
+    }
     @Published var selectedURLs: Set<URL> = []
     @Published var searchText = ""
+    @Published var mimeFilter = ""
+    @Published var tagFilter = ""
+    @Published var treeSearchText = ""
     @Published var sort = PodFileSort.defaultValue
     @Published var presentedSheet: FilesSheetDestination?
     @Published var pendingDelete: FilesDeleteRequest?
@@ -82,6 +136,20 @@ final class FilesExperienceModel: ObservableObject {
 
     private var repository: (any PodFileRepositoryProviding)?
     private let repositoryFactory: RepositoryFactory?
+    private let authController: AuthSessionController?
+    private var scopeService: FilesScopeService?
+    private var favoriteService: FilesFavoriteService?
+    private(set) var proposalService: FilesProposalService?
+    private(set) var structuredService: FilesStructuredResourceService?
+    private(set) var sidecarService: FilesSidecarService?
+    private(set) var sourceImportService: FilesSourceImportService?
+    private var approvalSubscriptionService: FilesApprovalSubscriptionService?
+    private var approvalSubscriptionLeaseID: UUID?
+    private var filesVisible = false
+    let structuredViewStateStore: FilesStructuredViewStateStore
+    private let sceneStore: FilesSceneStore
+    private var workspaceURL: URL?
+    private var chatScope: FilesChatScope?
     private var loadTask: Task<Void, Never>?
     private var scheduledLoadTask: Task<Void, Never>?
     private var uploadTask: Task<Void, Never>?
@@ -94,15 +162,30 @@ final class FilesExperienceModel: ObservableObject {
     private var isResetting = false
 
     init(authController: AuthSessionController) {
+        self.authController = authController
+        structuredViewStateStore = FilesStructuredViewStateStore()
+        sceneStore = FilesSceneStore()
         repositoryFactory = {
             try PodFileRepository(authController: authController)
         }
     }
 
     init(repository: any PodFileRepositoryProviding) {
+        authController = nil
+        structuredViewStateStore = FilesStructuredViewStateStore()
+        sceneStore = FilesSceneStore()
         self.repository = repository
         repositoryFactory = nil
         rootURL = repository.podRootURL
+        scopeService = FilesScopeService(repository: repository)
+#if DEBUG
+        if repository is FakePodFileRepository {
+            structuredService = FilesStructuredResourceService(
+                repository: repository,
+                proposals: FakeFilesStructuredProposalProvider()
+            )
+        }
+#endif
     }
 
     deinit {
@@ -128,7 +211,15 @@ final class FilesExperienceModel: ObservableObject {
         } else {
             filtered = entries.filter { $0.name.localizedCaseInsensitiveContains(query) }
         }
-        return sort.sorted(filtered)
+        let mime = mimeFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tag = tagFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sorted = sort.sorted(filtered.filter { entry in
+            (mime.isEmpty || matchesMimeFilter(entry, filter: mime))
+                && (tag.isEmpty || entry.tags.contains(where: { $0.localizedCaseInsensitiveContains(tag) }))
+        })
+        let favorites = favoriteTargetURIs
+        return sorted.filter { favorites.contains($0.url.absoluteString) }
+            + sorted.filter { favorites.contains($0.url.absoluteString) == false }
     }
 
     var selectedEntry: PodFileEntry? {
@@ -148,6 +239,57 @@ final class FilesExperienceModel: ObservableObject {
         selectedURLs.isEmpty == false
     }
 
+    var favoriteTargetURIs: Set<String> {
+        Set(favorites.map(\.targetUri))
+    }
+
+    var favoriteEntries: [PodFileEntry] {
+        favorites.compactMap { favorite in
+            guard let url = URL(string: favorite.targetUri), let rootURL else { return nil }
+            return PodFileEntry(
+                url: url,
+                name: favorite.title,
+                kind: PodFileURL.isContainer(url) ? .container : .resource,
+                podRootURL: rootURL,
+                tags: ["favorite"]
+            )
+        }
+    }
+
+    var availableTags: [String] {
+        Array(Set(entries.flatMap(\.tags))).sorted()
+    }
+
+    var treeRootNodes: [FilesTreeNode] {
+        guard let rootURL else { return [] }
+        var result = [FilesTreeNode(
+            url: rootURL,
+            title: "Pod",
+            systemImage: "externaldrive.connected.to.line.below"
+        )]
+        let canonical: [(String, String, String)] = [
+            ("agents/", "Agents", "person.2.fill"),
+            ("workspaces/", "Workspaces", "square.grid.2x2.fill"),
+            ("repositories/", "Repositories", "shippingbox.fill"),
+        ]
+        for (path, title, symbol) in canonical {
+            if let url = URL(string: path, relativeTo: rootURL)?.absoluteURL {
+                result.append(FilesTreeNode(url: url, title: title, systemImage: symbol))
+            }
+        }
+        if let workspaceURL, result.contains(where: { $0.id == workspaceURL }) == false {
+            result.append(FilesTreeNode(
+                url: workspaceURL,
+                title: "Current Workspace",
+                systemImage: "rectangle.stack.fill",
+                isWorkspace: true
+            ))
+        }
+        return result
+    }
+
+    var currentWebID: String? { authController?.session?.webID }
+
     func bootstrapIfNeeded() async {
         guard didBootstrap == false else { return }
         didBootstrap = true
@@ -160,9 +302,13 @@ final class FilesExperienceModel: ObservableObject {
                 throw PodFileError.unauthorized
             }
             rootURL = repository.podRootURL
-            await load(container: repository.podRootURL, force: true)
+            configureServices(repository: repository)
+            restoreSceneIfAvailable()
+            async let favoritesLoad: Void = loadFavorites()
+            async let proposalsLoad: Void = refreshPendingProposalCount()
+            await load(container: currentContainerURL ?? repository.podRootURL, force: true)
+            _ = await (favoritesLoad, proposalsLoad)
         } catch {
-            didBootstrap = false
             let fileError = Self.podError(from: error)
             loadState = .failed(fileError)
             errorMessage = fileError.localizedDescription
@@ -171,6 +317,7 @@ final class FilesExperienceModel: ObservableObject {
 
     func retry() async {
         guard let currentContainerURL else {
+            didBootstrap = false
             await bootstrapIfNeeded()
             return
         }
@@ -180,6 +327,20 @@ final class FilesExperienceModel: ObservableObject {
     func refresh() async {
         guard let currentContainerURL else { return }
         await load(container: currentContainerURL, force: true)
+    }
+
+    func setFilesVisible(_ visible: Bool) {
+        filesVisible = visible
+        updateApprovalSubscriptionLease()
+    }
+
+    func invalidateApprovalCaches() {
+        approvalSubscriptionService?.invalidateNow()
+        if approvalSubscriptionLeaseID == nil {
+            Task { @MainActor [weak self] in
+                await self?.handleApprovalInvalidation()
+            }
+        }
     }
 
     func resetForLogout() {
@@ -192,34 +353,103 @@ final class FilesExperienceModel: ObservableObject {
         uploadTask?.cancel()
         metadataTasks.forEach { $0.cancel() }
         operationCancellations.values.forEach { $0() }
+        if let approvalSubscriptionLeaseID {
+            approvalSubscriptionService?.release(approvalSubscriptionLeaseID)
+        }
+        approvalSubscriptionLeaseID = nil
+        approvalSubscriptionService = nil
+        filesVisible = false
         loadTask = nil
         scheduledLoadTask = nil
         uploadTask = nil
         metadataTasks = []
         operationCancellations = [:]
         repository = nil
+        scopeService = nil
+        favoriteService = nil
+        proposalService = nil
+        structuredService = nil
+        sidecarService = nil
+        sourceImportService = nil
         rootURL = nil
         entries = []
         loadState = .idle
         isEnrichingMetadata = false
         isPerformingOperation = false
         uploadProgress = nil
+        favorites = []
+        pendingProposalCount = 0
+        approvalInvalidationVersion = 0
+        primaryScope = .all
+        layoutMode = .list
         navigationPath = []
         selectedEntryURL = nil
         selectedURLs = []
         searchText = ""
+        mimeFilter = ""
+        tagFilter = ""
+        treeSearchText = ""
+        treeChildren = [:]
+        treeLoading = []
+        treeErrors = [:]
         sort = .defaultValue
         presentedSheet = nil
         pendingDelete = nil
         errorMessage = nil
         statusMessage = nil
         didBootstrap = false
+        workspaceURL = nil
+        chatScope = nil
         isResetting = false
     }
 
     func enterContainer(_ url: URL) {
         guard url != currentContainerURL else { return }
         navigationPath.append(.container(url))
+    }
+
+    func selectTreeContainer(_ url: URL) {
+        guard let rootURL,
+              FilesContractURI.isWithinStorage(url.absoluteString, podRootURI: rootURL.absoluteString)
+        else { return }
+        primaryScope = .all
+        navigationPath = url == rootURL ? [] : [.container(url)]
+    }
+
+    func loadTreeChildren(_ container: URL, force: Bool = false) async {
+        guard force || treeChildren[container] == nil,
+              treeLoading.contains(container) == false,
+              let repository
+        else { return }
+        treeLoading.insert(container)
+        treeErrors[container] = nil
+        defer { treeLoading.remove(container) }
+        do {
+            let children = try await repository.list(container: container)
+                .filter(\.isContainer)
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            treeChildren[container] = children
+        } catch is CancellationError {
+            return
+        } catch {
+            treeChildren[container] = []
+            treeErrors[container] = Self.podError(from: error)
+        }
+    }
+
+    func openFavorite(_ favorite: FilesFavoriteTarget, pushesResource: Bool = true) {
+        guard let rootURL,
+              FilesContractURI.isWithinStorage(favorite.scene.containerUri, podRootURI: rootURL.absoluteString),
+              let container = URL(string: favorite.scene.containerUri)
+        else { return }
+        primaryScope = .all
+        navigationPath = container == rootURL ? [] : [.container(container)]
+        guard let resourceURI = favorite.scene.resourceUri,
+              FilesContractURI.isWithinStorage(resourceURI, podRootURI: rootURL.absoluteString),
+              let resource = URL(string: resourceURI)
+        else { return }
+        selectedEntryURL = resource
+        if pushesResource { navigationPath.append(.resource(resource)) }
     }
 
     func open(_ entry: PodFileEntry, pushesResource: Bool = true) {
@@ -271,6 +501,64 @@ final class FilesExperienceModel: ObservableObject {
     func dismissMessages() {
         errorMessage = nil
         statusMessage = nil
+    }
+
+    func updateChatContext(workspaceURI: String?, attachmentURIs: [String] = [], runtimeArtifactURIs: [String] = []) {
+        guard let rootURL else { return }
+        let workspace = workspaceURI.flatMap(URL.init(string:)).flatMap { candidate in
+            FilesContractURI.isWithinStorage(candidate.absoluteString, podRootURI: rootURL.absoluteString)
+                && PodFileURL.isContainer(candidate) ? candidate : nil
+        }
+        let nextChatScope = workspace.map {
+            FilesChatScope(
+                workspaceURI: $0.absoluteString,
+                attachmentURIs: attachmentURIs,
+                runtimeArtifactURIs: runtimeArtifactURIs
+            )
+        }
+        guard workspaceURL != workspace || chatScope != nextChatScope else { return }
+        workspaceURL = workspace
+        chatScope = nextChatScope
+        if primaryScope == .all || primaryScope == .chat {
+            navigationPath = []
+            scheduleCurrentContainerLoad()
+        }
+    }
+
+    func toggleFavorite(_ entry: PodFileEntry) async {
+        guard let favoriteService, let container = currentContainerURL else { return }
+        do {
+            if favoriteTargetURIs.contains(entry.url.absoluteString) {
+                try await favoriteService.remove(targetURI: entry.url.absoluteString)
+            } else {
+                _ = try await favoriteService.add(entry, container: container)
+            }
+            await loadFavorites()
+        } catch {
+            present(error)
+        }
+    }
+
+    func loadFavorites() async {
+        guard let favoriteService else { return }
+        do {
+            favorites = try await favoriteService.list()
+        } catch is CancellationError {
+            return
+        } catch {
+            present(error)
+        }
+    }
+
+    func refreshPendingProposalCount() async {
+        guard let proposalService else { return }
+        do {
+            pendingProposalCount = try await proposalService.list().count
+        } catch is CancellationError {
+            return
+        } catch {
+            present(error)
+        }
     }
 
     func readText(_ source: URL) async throws -> PodTextDocument {
@@ -455,6 +743,28 @@ final class FilesExperienceModel: ObservableObject {
         }
     }
 
+    @discardableResult
+    func importSource(
+        sourceURI: String,
+        title: String,
+        sourceKind: FilesSourceIngestKind,
+        into container: URL
+    ) async throws -> FilesSourceImportResult {
+        guard let sourceImportService else { throw PodFileError.unsupportedOperation }
+        let result = try await performOperation {
+            try await sourceImportService.importSource(
+                sourceURI: sourceURI,
+                title: title,
+                sourceKind: sourceKind,
+                into: container
+            )
+        }
+        await reloadIfVisible(container)
+        await refreshPendingProposalCount()
+        statusMessage = "Source card created. Review its pending body change before approval."
+        return result
+    }
+
     func load(container: URL, force: Bool = false) async {
         guard force || (loadState != .loading && container == currentContainerURL) else { return }
         guard let repository else { return }
@@ -470,14 +780,27 @@ final class FilesExperienceModel: ObservableObject {
 
         let task = Task { @MainActor in
             do {
-                let stubs = try await repository.list(container: container)
+                let stubs: [PodFileEntry]
+                if let scopeService = self.scopeService {
+                    stubs = try await scopeService.load(
+                        primaryScope: self.primaryScope,
+                        container: container,
+                        workspace: self.workspaceURL,
+                        chatScope: self.chatScope
+                    )
+                } else {
+                    stubs = try await repository.list(container: container)
+                }
                 try Task.checkCancellation()
                 guard self.isCurrentLoad(generation, container: container) else { return }
 
                 self.entries = stubs
                 self.loadState = .loaded
-                self.isEnrichingMetadata = stubs.isEmpty == false
-                await self.enrichMetadata(stubs, repository: repository, generation: generation, container: container)
+                let needsMetadata = self.primaryScope != .recent && stubs.contains { $0.metadata == nil }
+                self.isEnrichingMetadata = needsMetadata
+                if needsMetadata {
+                    await self.enrichMetadata(stubs, repository: repository, generation: generation, container: container)
+                }
                 guard self.isCurrentLoad(generation, container: container) else { return }
                 self.isEnrichingMetadata = false
             } catch is CancellationError {
@@ -562,6 +885,26 @@ final class FilesExperienceModel: ObservableObject {
         }.first ?? rootURL
     }
 
+    private func matchesMimeFilter(_ entry: PodFileEntry, filter: String) -> Bool {
+        let value = filter.lowercased()
+        let mime = entry.metadata?.mimeType?.lowercased() ?? ""
+        switch value {
+        case "structured":
+            return entry.semanticKind == .structuredData
+                || entry.semanticKind == .vocabTerms
+                || entry.semanticKind == .vocabShapes
+                || entry.semanticKind == .vocabNamespaces
+        case "text":
+            return mime.hasPrefix("text/") || mime.contains("json") || entry.contentKind.isEditableText
+        case "media":
+            return mime.hasPrefix("image/") || mime.hasPrefix("audio/")
+                || mime.hasPrefix("video/") || mime == "application/pdf"
+                || entry.contentKind == .image || entry.contentKind == .pdf
+        default:
+            return mime.localizedCaseInsensitiveContains(filter)
+        }
+    }
+
     private func isCurrentLoad(_ generation: Int, container: URL) -> Bool {
         generation == loadGeneration && currentContainerURL == container && Task.isCancelled == false
     }
@@ -569,6 +912,95 @@ final class FilesExperienceModel: ObservableObject {
     private func activeRepository() throws -> any PodFileRepositoryProviding {
         guard let repository else { throw PodFileError.unauthorized }
         return repository
+    }
+
+    private func configureServices(repository: any PodFileRepositoryProviding) {
+        scopeService = FilesScopeService(repository: repository)
+        guard let authController, let snapshot = authController.session else { return }
+        favoriteService = FilesFavoriteService(repository: repository, authController: authController)
+        let proposalService = FilesProposalService(
+            repository: repository,
+            authController: authController,
+            actorWebID: snapshot.webID
+        )
+        self.proposalService = proposalService
+        structuredService = FilesStructuredResourceService(
+            repository: repository,
+            proposals: proposalService
+        )
+        sidecarService = FilesSidecarService(
+            repository: repository,
+            authController: authController,
+            proposals: proposalService
+        )
+        sourceImportService = FilesSourceImportService(
+            repository: repository,
+            authController: authController,
+            proposals: proposalService
+        )
+        approvalSubscriptionService = FilesApprovalSubscriptionService(
+            podRootURL: repository.podRootURL,
+            authController: authController
+        )
+        updateApprovalSubscriptionLease()
+    }
+
+    private func updateApprovalSubscriptionLease() {
+        if filesVisible,
+           approvalSubscriptionLeaseID == nil,
+           let approvalSubscriptionService {
+            approvalSubscriptionLeaseID = approvalSubscriptionService.acquire { [weak self] in
+                await self?.handleApprovalInvalidation()
+            }
+        } else if filesVisible == false,
+                  let approvalSubscriptionLeaseID {
+            approvalSubscriptionService?.release(approvalSubscriptionLeaseID)
+            self.approvalSubscriptionLeaseID = nil
+        }
+    }
+
+    private func handleApprovalInvalidation() async {
+        approvalInvalidationVersion &+= 1
+        await refreshPendingProposalCount()
+        await refresh()
+    }
+
+    private func restoreSceneIfAvailable() {
+        guard let rootURL, let webID = authController?.session?.webID,
+              let target = sceneStore.load(
+                webID: webID,
+                fallbackContainerURI: rootURL.absoluteString
+              ),
+              FilesContractURI.isWithinStorage(
+                target.containerUri,
+                podRootURI: rootURL.absoluteString
+              ),
+              let container = URL(string: target.containerUri)
+        else { return }
+        isResetting = true
+        navigationPath = container == rootURL ? [] : [.container(container)]
+        selectedEntryURL = target.resourceUri.flatMap(URL.init(string:))
+        isResetting = false
+    }
+
+    private func persistScene() {
+        guard isResetting == false,
+              let rootURL,
+              let webID = authController?.session?.webID,
+              let container = currentContainerURL
+        else { return }
+        let selected = selectedEntryURL.flatMap { url in
+            FilesContractURI.isWithinStorage(url.absoluteString, podRootURI: rootURL.absoluteString)
+                ? url.absoluteString : nil
+        }
+        sceneStore.save(
+            FilesSceneTarget(
+                resourceUri: selected,
+                containerUri: container.absoluteString,
+                workspaceUri: workspaceURL?.absoluteString
+            ),
+            webID: webID
+        )
     }
 
     private func performOperation<T: Sendable>(

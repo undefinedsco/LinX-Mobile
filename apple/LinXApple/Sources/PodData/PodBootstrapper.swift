@@ -4,8 +4,7 @@ import Foundation
 struct PodBootstrapper {
     let client: PodSPARQLClient
 
-    func bootstrap(webID: String, modelID: String) async throws {
-        let baseURL = try PodStoragePaths.podBaseURL(forWebID: webID)
+    func bootstrap(baseURL: URL, modelID: String) async throws {
         let now = Date()
 
         try await ensureContainer(PodStoragePaths.dataContainer(baseURL: baseURL))

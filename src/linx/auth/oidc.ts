@@ -11,6 +11,7 @@ import type { LinxAuthSession, OIDCDiscoveryDocument, TokenProvider } from '../t
 import { ensureTrailingSlash, trimTrailingSlash } from '../utils';
 import { extractWebIdFromIdToken } from './jwt';
 import { clearAuthSession, loadAuthSession, saveAuthSession } from './sessionStore';
+import { StorageBindingService } from '../files/data/StorageBindingService';
 
 export async function discoverOIDC(
   issuerUrl: string = LINX_CONTRACT.issuerOrigin,
@@ -83,7 +84,7 @@ export class LinxAuthController implements TokenProvider {
 
     try {
       await this.getAccessToken(false);
-      return this.session;
+      return await this.refreshStorageBinding();
     } catch (error) {
       if (isAuthExpiredError(error)) {
         await this.expireSession();
@@ -137,10 +138,28 @@ export class LinxAuthController implements TokenProvider {
       refreshToken: authResult.refreshToken,
       accessTokenExpirationDate: authResult.accessTokenExpirationDate,
       idToken: authResult.idToken,
+      storageCandidates: [],
     };
     this.session = session;
     await saveAuthSession(session);
-    return session;
+    return this.refreshStorageBinding();
+  }
+
+  async selectStorage(selectedPodRootUri: string): Promise<LinxAuthSession> {
+    if (!this.session) {
+      this.session = await loadAuthSession();
+    }
+    if (!this.session) {
+      throw new LinxAuthExpiredError('Authentication is required.');
+    }
+    const selected = new StorageBindingService(this).select(
+      this.session,
+      selectedPodRootUri,
+    );
+    const next = { ...this.session, ...selected };
+    this.session = next;
+    await saveAuthSession(next);
+    return next;
   }
 
   async getSession(): Promise<LinxAuthSession | null> {
@@ -214,5 +233,22 @@ export class LinxAuthController implements TokenProvider {
       }
       throw error;
     }
+  }
+
+  private async refreshStorageBinding(): Promise<LinxAuthSession> {
+    if (!this.session) {
+      throw new LinxAuthExpiredError('Authentication is required.');
+    }
+    const resolved = await new StorageBindingService(this).discover(
+      this.session,
+    );
+    const next = { ...this.session, ...resolved };
+    if (!resolved.selectedPodRootUri) {
+      delete next.selectedPodRootUri;
+      delete next.storageBindingSource;
+    }
+    this.session = next;
+    await saveAuthSession(next);
+    return next;
   }
 }

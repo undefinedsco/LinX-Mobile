@@ -66,6 +66,8 @@ yarn-error.log
 
 # testing
 /coverage
+/apple/.build/
+/logs/
 
 # Yarn
 .yarn/*

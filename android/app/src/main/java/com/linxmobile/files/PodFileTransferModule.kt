@@ -2,6 +2,7 @@ package com.linxmobile.files
 
 import android.database.Cursor
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -284,6 +285,38 @@ class PodFileTransferModule(
     }
   }
 
+  override fun inspectTemporaryFile(localUri: String, maxTextBytes: Double, promise: Promise) {
+    try {
+      require(maxTextBytes.isFinite() && maxTextBytes >= 0.0 && maxTextBytes <= 10.0 * 1024.0 * 1024.0) {
+        "Temporary file text limit is invalid"
+      }
+      val file = requireManagedFile(localUri)
+      require(file.isFile && file.canRead()) { "Temporary file is unavailable" }
+      var hash = 2166136261u
+      file.inputStream().buffered().use { input ->
+        val buffer = ByteArray(BUFFER_SIZE)
+        while (true) {
+          val count = input.read(buffer)
+          if (count < 0) break
+          for (index in 0 until count) {
+            hash = (hash xor buffer[index].toUByte().toUInt()) * 16777619u
+          }
+        }
+      }
+      val encoded = hash.toString(36).padStart(7, '0')
+      val result = Arguments.createMap().apply {
+        putString("sourceHash", "fnv1a-$encoded")
+        putDouble("byteCount", file.length().toDouble())
+        if (maxTextBytes > 0.0 && file.length() <= maxTextBytes.toLong()) {
+          putString("text", file.readText(Charsets.UTF_8))
+        }
+      }
+      promise.resolve(result)
+    } catch (error: Exception) {
+      promise.reject(ERROR_FILE, "Unable to inspect the temporary source file.", error)
+    }
+  }
+
   override fun clearTemporaryFiles(promise: Promise) {
     try {
       val activeDestinations =
@@ -303,6 +336,79 @@ class PodFileTransferModule(
       promise.resolve(deleted)
     } catch (error: Exception) {
       promise.reject(ERROR_FILE, "Unable to clear temporary transfer files.", error)
+    }
+  }
+
+  override fun enumerateDirectory(directoryUri: String, promise: Promise) {
+    try {
+      val treeUri = Uri.parse(directoryUri)
+      require(treeUri.scheme == "content") { "Directory import requires a content tree URI." }
+      val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+      val rootName = queryDocumentName(treeUri, rootDocumentId) ?: "Imported Folder"
+      val result = Arguments.createArray()
+      val visited = mutableSetOf<String>()
+
+      fun walk(documentId: String, relativeDirectory: String) {
+        if (!visited.add(documentId)) return
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId)
+        context.contentResolver.query(
+            childrenUri,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+            ),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+          val idIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+          val nameIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+          val mimeIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+          val sizeIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+          while (cursor.moveToNext()) {
+            val childId = cursor.getString(idIndex)
+            val name = cursor.getString(nameIndex) ?: continue
+            if (name.isBlank() || name == "." || name == ".." || name.contains('/') || name.contains('\\')) continue
+            val mimeType = cursor.getString(mimeIndex)
+            val relative = if (relativeDirectory.isEmpty()) name else "$relativeDirectory/$name"
+            if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
+              walk(childId, relative)
+              continue
+            }
+            val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+            val entry = Arguments.createMap().apply {
+              putString("localUri", documentUri.toString())
+              putString("relativePath", "$rootName/$relative")
+              putString("name", name)
+              if (!mimeType.isNullOrBlank()) putString("mimeType", mimeType)
+              if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) putDouble("byteCount", cursor.getLong(sizeIndex).toDouble())
+            }
+            result.pushMap(entry)
+            check(result.size() <= 10000) { "The selected directory contains more than 10,000 files." }
+          }
+        }
+      }
+
+      walk(rootDocumentId, "")
+      promise.resolve(result)
+    } catch (error: Exception) {
+      promise.reject(ERROR_FILE, "Unable to enumerate the selected directory.", error)
+    }
+  }
+
+  private fun queryDocumentName(treeUri: Uri, documentId: String): String? {
+    val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+    return context.contentResolver.query(
+        uri,
+        arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+        null,
+        null,
+        null,
+    )?.use { cursor ->
+      if (!cursor.moveToFirst()) null
+      else cursor.getString(cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME))
     }
   }
 

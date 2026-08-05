@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import UndefinedsModels
 
 struct FilesSheetHost: View {
     let destination: FilesSheetDestination
@@ -51,6 +52,129 @@ struct FilesSheetHost: View {
             FilesPreviewSheet(viewModel: viewModel, source: source)
         case .upload(let container):
             FilesUploadSheet(viewModel: viewModel, container: container)
+        case .addWeb(let container):
+            FilesAddWebSourceSheet(viewModel: viewModel, container: container)
+        case .pendingChanges:
+            NavigationStack {
+                FilesPendingChangesView(viewModel: viewModel)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { dismissPendingChanges() }
+                        }
+                    }
+            }
+        case .sidecars(let source):
+            FilesSidecarInspectorSheet(viewModel: viewModel, source: source)
+        }
+    }
+
+    @Environment(\.dismiss) private var dismiss
+
+    private func dismissPendingChanges() {
+        dismiss()
+    }
+}
+
+private struct FilesAddWebSourceSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var viewModel: FilesExperienceModel
+    let container: URL
+
+    @State private var sourceURI = ""
+    @State private var title = ""
+    @State private var sourceKind = FilesSourceIngestKind.url
+    @State private var isImporting = false
+    @State private var errorMessage: String?
+    @FocusState private var focusedField: Field?
+
+    private enum Field { case source, title }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Source") {
+                    TextField("https://example.com/article", text: $sourceURI)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .focused($focusedField, equals: .source)
+                    TextField("Card title", text: $title)
+                        .focused($focusedField, equals: .title)
+                    Picker("Kind", selection: $sourceKind) {
+                        Text("Web page").tag(FilesSourceIngestKind.url)
+                        Text("PDF").tag(FilesSourceIngestKind.pdf)
+                        Text("Word").tag(FilesSourceIngestKind.doc)
+                        Text("PowerPoint").tag(FilesSourceIngestKind.ppt)
+                    }
+                }
+
+                Section {
+                    Text(sourceKind == .url
+                        ? "The page is fetched without Pod credentials and converted to Markdown with a 12,000-character limit."
+                        : sourceKind == .pdf
+                            ? "Text is extracted from the PDF when available. Image-only pages are not OCRed and remain queued as Ingest ranges."
+                            : "Office extraction uses an adapter when available; otherwise a progressive Ingest placeholder is created.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
+                if let message = validationMessage ?? errorMessage {
+                    Section {
+                        Label(message, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("Add Web Source")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isImporting ? "Importing…" : "Add") { submit() }
+                        .disabled(validationMessage != nil || isImporting)
+                }
+            }
+            .task { focusedField = .source }
+        }
+        .interactiveDismissDisabled(isImporting)
+    }
+
+    private var validationMessage: String? {
+        let trimmedURI = sourceURI.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard
+            let components = URLComponents(string: trimmedURI),
+            let scheme = components.scheme?.lowercased(),
+            scheme == "http" || scheme == "https",
+            components.host?.isEmpty == false,
+            components.user == nil,
+            components.password == nil
+        else { return "Enter a valid HTTP or HTTPS URL without credentials." }
+        guard title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
+            return "Enter a card title."
+        }
+        return nil
+    }
+
+    private func submit() {
+        guard validationMessage == nil, isImporting == false else { return }
+        isImporting = true
+        errorMessage = nil
+        Task {
+            do {
+                _ = try await viewModel.importSource(
+                    sourceURI: sourceURI.trimmingCharacters(in: .whitespacesAndNewlines),
+                    title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                    sourceKind: sourceKind,
+                    into: container
+                )
+                dismiss()
+            } catch {
+                errorMessage = error.localizedDescription
+                isImporting = false
+            }
         }
     }
 }

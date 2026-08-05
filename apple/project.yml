@@ -20,6 +20,9 @@ packages:
   MarkdownViewPackage:
     url: https://github.com/LiYanan2004/MarkdownView
     exactVersion: 3.0.0
+  UndefinedsModelsPackage:
+    url: https://github.com/undefinedsco/models.git
+    exactVersion: 0.2.49
 targets:
   LinXApple:
     type: application
@@ -58,6 +61,8 @@ targets:
         product: ExyteChat
       - package: MarkdownViewPackage
         product: MarkdownView
+      - package: UndefinedsModelsPackage
+        product: UndefinedsModels
     scheme:
       testTargets:
         - LinXAppleTests
@@ -76,6 +81,8 @@ targets:
       - target: LinXApple
       - package: AppAuthPackage
         product: AppAuth
+      - package: UndefinedsModelsPackage
+        product: UndefinedsModels
   LinXAppleUITests:
     type: bundle.ui-testing
     platform: iOS

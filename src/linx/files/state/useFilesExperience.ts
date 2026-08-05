@@ -7,6 +7,19 @@ import {
 } from 'react';
 import type { LinxAuthSession } from '../../types';
 import {
+  FILES_RECENT_SCOPE,
+  createFilesSceneTarget,
+  isFilesUriWithinStorage,
+  normalizeFilesContainerUri,
+  type FilesEntryScope,
+  type FilesFavoriteTarget,
+  type FilesLocationScope,
+  type FilesSceneTarget,
+} from '../contract';
+import type { FilesScopeService } from '../data/FilesScopeService';
+import type { FavoriteService } from '../data/FavoriteService';
+import type { FilesSceneStore } from '../data/LocalFilesStateStore';
+import {
   filesCopy,
   podFileErrorCopy,
   type FilesCreateKind,
@@ -30,6 +43,7 @@ import {
 
 export type FilesLoadState = 'idle' | 'loading' | 'loaded' | 'error';
 export type FilesOperation = 'create' | 'upload' | 'rename' | 'copy' | 'move' | 'delete' | 'save' | 'download';
+export type FilesPrimaryScope = 'all' | 'recent' | 'chat-files';
 
 /**
  * A structural slice keeps the feature controller mockable without exposing
@@ -41,6 +55,11 @@ export interface UseFilesExperienceOptions {
   repository: FilesRepository | null;
   session: LinxAuthSession | null;
   podRoot: string | null;
+  scopeService?: FilesScopeService | null;
+  workspaceContainerUri?: string | null;
+  chatFilesScope?: Extract<FilesEntryScope, { kind: 'chat-files' }> | null;
+  favoriteService?: FavoriteService | null;
+  sceneStore?: FilesSceneStore | null;
   onAuthExpired?(): void | Promise<void>;
 }
 
@@ -61,6 +80,15 @@ export interface FilesExperienceState {
   uploadProgress: TransferProgress | null;
   errorMessage?: string;
   statusMessage?: string;
+  restoredSceneTarget: FilesSceneTarget | null;
+  workspaceContainerUri: string | null;
+  primaryScope: FilesPrimaryScope;
+  locationScope: FilesLocationScope;
+  entryScope: FilesEntryScope;
+  setPrimaryScope(value: FilesPrimaryScope): void;
+  favorites: FilesFavoriteTarget[];
+  favoriteUrls: ReadonlySet<string>;
+  toggleFavorite(entry: PodFileEntry): Promise<void>;
   setSearchText(value: string): void;
   setSort(value: FilesSort): void;
   refresh(): Promise<void>;
@@ -73,6 +101,9 @@ export interface FilesExperienceState {
   selectAllVisible(): void;
   clearSelection(): void;
   clearMessage(): void;
+  setStatusMessage?(message?: string): void;
+  setSceneResourceUrl(resourceUrl?: string): void;
+  consumeRestoredSceneTarget(): void;
   reset(): void;
   cancelOperation(): void;
   create(kind: FilesCreateKind, name: string, contents?: string): Promise<PodFileEntry>;
@@ -131,8 +162,14 @@ export function useFilesExperience({
   repository,
   session,
   podRoot,
+  scopeService,
+  workspaceContainerUri,
+  chatFilesScope,
+  favoriteService,
+  sceneStore,
   onAuthExpired,
 }: UseFilesExperienceOptions): FilesExperienceState {
+  const sessionWebId = session?.webId;
   const [containerStack, setContainerStack] = useState<string[]>([]);
   const [entries, setEntries] = useState<PodFileEntry[]>([]);
   const [loadState, setLoadState] = useState<FilesLoadState>('idle');
@@ -147,6 +184,11 @@ export function useFilesExperience({
     useState<TransferProgress | null>(null);
   const [errorMessage, setErrorMessage] = useState<string>();
   const [statusMessage, setStatusMessage] = useState<string>();
+  const [primaryScope, setPrimaryScopeState] =
+    useState<FilesPrimaryScope>('all');
+  const [favorites, setFavorites] = useState<FilesFavoriteTarget[]>([]);
+  const [restoredSceneTarget, setRestoredSceneTarget] =
+    useState<FilesSceneTarget | null>(null);
 
   const mountedRef = useRef(true);
   const loadGenerationRef = useRef(0);
@@ -154,6 +196,10 @@ export function useFilesExperience({
   const operationAbortRef = useRef<AbortController | null>(null);
   const stackRef = useRef<string[]>([]);
   const rootRef = useRef<string | null>(podRoot);
+  const primaryScopeRef = useRef<FilesPrimaryScope>('all');
+  const sceneResourceRef = useRef<string | null>(null);
+  const sceneReadyRef = useRef(false);
+  const sceneRestoreGenerationRef = useRef(0);
 
   const currentContainerUrl =
     containerStack[containerStack.length - 1] ?? null;
@@ -161,6 +207,10 @@ export function useFilesExperience({
   useEffect(() => {
     stackRef.current = containerStack;
   }, [containerStack]);
+
+  useEffect(() => {
+    primaryScopeRef.current = primaryScope;
+  }, [primaryScope]);
 
   const cancelLoad = useCallback(() => {
     loadGenerationRef.current += 1;
@@ -191,6 +241,12 @@ export function useFilesExperience({
     setUploadProgress(null);
     setErrorMessage(undefined);
     setStatusMessage(undefined);
+    primaryScopeRef.current = 'all';
+    setPrimaryScopeState('all');
+    setFavorites([]);
+    setRestoredSceneTarget(null);
+    sceneResourceRef.current = null;
+    sceneReadyRef.current = false;
   }, [cancelLoad, cancelOperation]);
 
   useEffect(() => {
@@ -203,6 +259,7 @@ export function useFilesExperience({
   }, [cancelLoad]);
 
   useEffect(() => {
+    const restoreGeneration = ++sceneRestoreGenerationRef.current;
     rootRef.current = podRoot;
     cancelLoad();
     operationAbortRef.current?.abort();
@@ -214,18 +271,85 @@ export function useFilesExperience({
     setIsEnrichingMetadata(false);
     setErrorMessage(undefined);
     setStatusMessage(undefined);
+    primaryScopeRef.current = 'all';
+    setPrimaryScopeState('all');
+    setFavorites([]);
+    setRestoredSceneTarget(null);
+    sceneResourceRef.current = null;
+    sceneReadyRef.current = false;
+    stackRef.current = [];
+    setContainerStack([]);
 
-    if (!session || !repository || !podRoot) {
-      stackRef.current = [];
-      setContainerStack([]);
+    if (!sessionWebId || !repository || !podRoot) {
       setLoadState('idle');
       return;
     }
-
-    stackRef.current = [podRoot];
-    setContainerStack([podRoot]);
     setLoadState('loading');
-  }, [cancelLoad, podRoot, repository, session]);
+    const restore = async () => {
+      const stored = sceneStore
+        ? await sceneStore.load(sessionWebId, podRoot).catch(() => null)
+        : null;
+      if (
+        restoreGeneration !== sceneRestoreGenerationRef.current ||
+        !mountedRef.current
+      ) return;
+      const restoredContainer = stored &&
+        isFilesUriWithinStorage(stored.containerUri, podRoot)
+        ? normalizeFilesContainerUri(stored.containerUri)
+        : null;
+      const container = restoredContainer ?? podRoot;
+      const resourceUri = stored?.resourceUri &&
+        isFilesUriWithinStorage(stored.resourceUri, podRoot)
+        ? stored.resourceUri
+        : null;
+      const workspaceUri = stored?.workspaceUri &&
+        isFilesUriWithinStorage(stored.workspaceUri, podRoot)
+        ? stored.workspaceUri
+        : workspaceContainerUri ?? null;
+      const target = stored ? createFilesSceneTarget({
+        resourceUri,
+        containerUri: container,
+        workspaceUri,
+        anchor: stored.anchor,
+      }) : null;
+      const nextStack = container === podRoot ? [podRoot] : [podRoot, container];
+      stackRef.current = nextStack;
+      sceneResourceRef.current = target?.resourceUri ?? null;
+      sceneReadyRef.current = true;
+      setRestoredSceneTarget(target);
+      setContainerStack(nextStack);
+    };
+    restore().catch(() => {
+      if (restoreGeneration !== sceneRestoreGenerationRef.current) return;
+      stackRef.current = [podRoot];
+      sceneReadyRef.current = true;
+      setContainerStack([podRoot]);
+    });
+  }, [
+    cancelLoad,
+    podRoot,
+    repository,
+    sceneStore,
+    sessionWebId,
+    workspaceContainerUri,
+  ]);
+
+  useEffect(() => {
+    if (!favoriteService || !session || !podRoot) {
+      setFavorites([]);
+      return;
+    }
+    const controller = new AbortController();
+    favoriteService
+      .list(controller.signal)
+      .then(values => {
+        if (!controller.signal.aborted) setFavorites(values);
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setErrorMessage(resolveErrorMessage(error));
+      });
+    return () => controller.abort();
+  }, [favoriteService, podRoot, session]);
 
   const handleError = useCallback(
     async (error: unknown) => {
@@ -259,9 +383,25 @@ export function useFilesExperience({
       }
 
       try {
-        const listed = await repository.listChildren(containerUrl, {
-          signal: controller.signal,
-        });
+        const scope = primaryScopeRef.current;
+        const listed = scopeService && stackRef.current.length === 1
+          ? await scopeService.load({
+              locationScope:
+                scope === 'recent'
+                  ? FILES_RECENT_SCOPE
+                  : scope === 'all'
+                    ? { kind: 'all' }
+                    : { kind: 'all' },
+              entryScope:
+                scope === 'chat-files' && chatFilesScope
+                  ? chatFilesScope
+                  : { kind: 'all' },
+              workspaceContainerUri,
+              signal: controller.signal,
+            })
+          : await repository.listChildren(containerUrl, {
+              signal: controller.signal,
+            });
         if (
           !mountedRef.current ||
           controller.signal.aborted ||
@@ -345,14 +485,56 @@ export function useFilesExperience({
         }
       }
     },
-    [cancelLoad, handleError, repository, session],
+    [
+      cancelLoad,
+      chatFilesScope,
+      handleError,
+      repository,
+      scopeService,
+      session,
+      workspaceContainerUri,
+    ],
   );
 
   useEffect(() => {
     if (currentContainerUrl && repository && session) {
       loadContainer(currentContainerUrl).catch(() => undefined);
     }
-  }, [currentContainerUrl, loadContainer, repository, session]);
+  }, [currentContainerUrl, loadContainer, primaryScope, repository, session]);
+
+  const persistScene = useCallback((resourceUri: string | null) => {
+    const containerUri = stackRef.current.at(-1);
+    if (
+      !sceneStore ||
+      !session?.webId ||
+      !podRoot ||
+      !containerUri ||
+      !sceneReadyRef.current
+    ) return;
+    const target = createFilesSceneTarget({
+      resourceUri,
+      containerUri,
+      workspaceUri: workspaceContainerUri,
+    });
+    sceneStore.save(session.webId, target).catch(() => undefined);
+  }, [podRoot, sceneStore, session?.webId, workspaceContainerUri]);
+
+  useEffect(() => {
+    if (currentContainerUrl) persistScene(sceneResourceRef.current);
+  }, [currentContainerUrl, persistScene, workspaceContainerUri]);
+
+  const setSceneResourceUrl = useCallback((resourceUrl?: string) => {
+    const value = resourceUrl && podRoot &&
+      isFilesUriWithinStorage(resourceUrl, podRoot)
+      ? resourceUrl
+      : null;
+    sceneResourceRef.current = value;
+    persistScene(value);
+  }, [persistScene, podRoot]);
+
+  const consumeRestoredSceneTarget = useCallback(() => {
+    setRestoredSceneTarget(null);
+  }, []);
 
   const refresh = useCallback(async () => {
     const activeContainerUrl = stackRef.current.at(-1);
@@ -363,10 +545,16 @@ export function useFilesExperience({
 
   const goToContainer = useCallback(
     (containerUrl: string) => {
-      if (!containerUrl || stackRef.current.at(-1) === containerUrl) {
+      if (!containerUrl || (
+        stackRef.current.at(-1) === containerUrl &&
+        primaryScopeRef.current === 'all'
+      )) {
         return;
       }
       cancelLoad();
+      sceneResourceRef.current = null;
+      primaryScopeRef.current = 'all';
+      setPrimaryScopeState('all');
       const current = stackRef.current;
       const existingIndex = current.indexOf(containerUrl);
       const next =
@@ -399,6 +587,7 @@ export function useFilesExperience({
       return false;
     }
     cancelLoad();
+    sceneResourceRef.current = null;
     const next = stackRef.current.slice(0, -1);
     stackRef.current = next;
     setSelectedUrls(new Set());
@@ -411,9 +600,31 @@ export function useFilesExperience({
     return true;
   }, [cancelLoad]);
 
+  const setPrimaryScope = useCallback((value: FilesPrimaryScope) => {
+    if (!podRoot || primaryScopeRef.current === value) {
+      return;
+    }
+    cancelLoad();
+    sceneResourceRef.current = null;
+    primaryScopeRef.current = value;
+    setPrimaryScopeState(value);
+    stackRef.current = [podRoot];
+    setContainerStack([podRoot]);
+    setEntries([]);
+    setSelectedUrls(new Set());
+    setSearchText('');
+    setLoadState('loading');
+    setErrorMessage(undefined);
+  }, [cancelLoad, podRoot]);
+
   const entryForUrl = useCallback(
     (url: string) => entries.find(entry => entryUrl(entry) === url),
     [entries],
+  );
+
+  const favoriteUrls = useMemo(
+    () => new Set(favorites.map(favorite => favorite.targetUri)),
+    [favorites],
   );
 
   const visibleEntries = useMemo(() => {
@@ -423,8 +634,29 @@ export function useFilesExperience({
           entry.name.toLocaleLowerCase().includes(query),
         )
       : entries;
-    return sortPodFileEntries(filtered, sort);
-  }, [entries, searchText, sort]);
+    return sortPodFileEntries(filtered, sort).sort((left, right) =>
+      Number(favoriteUrls.has(right.url)) - Number(favoriteUrls.has(left.url)),
+    );
+  }, [entries, favoriteUrls, searchText, sort]);
+
+  const toggleFavorite = useCallback(async (entry: PodFileEntry) => {
+    if (!favoriteService || !currentContainerUrl) {
+      throw new Error('收藏服务尚未就绪。');
+    }
+    const existing = favorites.find(favorite => favorite.targetUri === entry.url);
+    if (existing) {
+      setFavorites(current => current.filter(value => value.targetUri !== entry.url));
+      try {
+        await favoriteService.remove(entry.url);
+      } catch (error) {
+        setFavorites(current => [existing, ...current]);
+        throw error;
+      }
+      return;
+    }
+    const created = await favoriteService.add(entry, currentContainerUrl);
+    setFavorites(current => [created, ...current]);
+  }, [currentContainerUrl, favoriteService, favorites]);
 
   const toggleSelection = useCallback((entry: PodFileEntry) => {
     setSelectedUrls(current => {
@@ -761,6 +993,21 @@ export function useFilesExperience({
     uploadProgress,
     errorMessage,
     statusMessage,
+    restoredSceneTarget,
+    workspaceContainerUri: workspaceContainerUri ?? null,
+    primaryScope,
+    locationScope:
+      primaryScope === 'recent'
+        ? FILES_RECENT_SCOPE
+        : { kind: 'all' },
+    entryScope:
+      primaryScope === 'chat-files' && chatFilesScope
+        ? chatFilesScope
+        : { kind: 'all' },
+    setPrimaryScope,
+    favorites,
+    favoriteUrls,
+    toggleFavorite,
     setSearchText,
     setSort,
     refresh,
@@ -773,6 +1020,9 @@ export function useFilesExperience({
     selectAllVisible,
     clearSelection,
     clearMessage,
+    setStatusMessage,
+    setSceneResourceUrl,
+    consumeRestoredSceneTarget,
     reset,
     cancelOperation,
     create,

@@ -1,9 +1,11 @@
 import Foundation
+import UndefinedsModels
 
 enum LinxLaunchPhase: Equatable {
     case launching
     case authenticating
     case unauthenticated
+    case selectingStorage
     case authenticated
 }
 
@@ -24,13 +26,59 @@ enum LinxMessageStatus: String, Codable, Sendable {
 struct AuthenticatedSessionSnapshot: Equatable, Sendable {
     let webID: String
     let clientID: String
+    let issuer: String
+    let storageCandidates: [String]
+    let selectedPodRootURI: String?
+    let storageBindingSource: FilesStorageBindingSource?
+
+    init(
+        webID: String,
+        clientID: String,
+        issuer: String = AppConstants.issuerURL.absoluteString,
+        storageCandidates: [String] = [],
+        selectedPodRootURI: String? = nil,
+        storageBindingSource: FilesStorageBindingSource? = nil
+    ) {
+        self.webID = webID
+        self.clientID = clientID
+        self.issuer = issuer
+        self.storageCandidates = storageCandidates
+        self.selectedPodRootURI = selectedPodRootURI
+        self.storageBindingSource = storageBindingSource
+    }
+
+    var selectedPodRootURL: URL? {
+        selectedPodRootURI.flatMap(URL.init(string:))
+    }
+
+    var storageIdentity: AuthenticatedStorageIdentity? {
+        guard let selectedPodRootURI, let storageBindingSource else { return nil }
+        return AuthenticatedStorageIdentity(
+            webId: webID,
+            issuer: issuer,
+            selectedPodRootUri: selectedPodRootURI,
+            storageBinding: FilesStorageBinding(
+                rootUri: selectedPodRootURI,
+                source: storageBindingSource
+            )
+        )
+    }
 }
 
 struct LinxThreadSummary: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let title: String
+    let workspace: String?
     let createdAt: Date
     let updatedAt: Date
+
+    init(id: String, title: String, workspace: String? = nil, createdAt: Date, updatedAt: Date) {
+        self.id = id
+        self.title = title
+        self.workspace = workspace
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
 }
 
 struct LinxChatMessage: Codable, Identifiable, Equatable, Sendable {

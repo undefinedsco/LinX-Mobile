@@ -1,4 +1,5 @@
 import { LINX_CONTRACT } from '../contract';
+import type { AuthenticatedStorageIdentity } from '@undefineds.co/models/files';
 import type { LinxChatMessage, LinxMessageRole, LinxThreadSummary } from '../types';
 import { makeUUID } from '../utils';
 import type { PodClient, SPARQLQueryResponse, SPARQLValue } from './client';
@@ -16,7 +17,6 @@ import {
   messageContainers,
   messageResource,
   messageUri,
-  resolvePodBaseUrl,
   threadUri,
 } from './paths';
 import {
@@ -101,8 +101,8 @@ function mapMessageBinding(
 export class PodChatRepository {
   constructor(private readonly client: PodClient) {}
 
-  async bootstrap(webId: string, modelId: string): Promise<void> {
-    const baseUrl = resolvePodBaseUrl(webId);
+  async bootstrap(identity: AuthenticatedStorageIdentity, modelId: string): Promise<void> {
+    const baseUrl = identity.selectedPodRootUri;
     const now = new Date();
 
     await this.ensureContainer(dataContainer(baseUrl));
@@ -134,8 +134,8 @@ export class PodChatRepository {
     }
   }
 
-  async listThreads(webId: string, limit = LINX_CONTRACT.pageSize): Promise<LinxThreadSummary[]> {
-    const baseUrl = resolvePodBaseUrl(webId);
+  async listThreads(identity: AuthenticatedStorageIdentity, limit = LINX_CONTRACT.pageSize): Promise<LinxThreadSummary[]> {
+    const baseUrl = identity.selectedPodRootUri;
     const sparql = threadsQuery({
       chatUri: chatUri(baseUrl),
       limit,
@@ -150,11 +150,11 @@ export class PodChatRepository {
   }
 
   async createThread(
-    webId: string,
+    identity: AuthenticatedStorageIdentity,
     title = LINX_CONTRACT.defaultThreadTitle,
     workspace = LINX_CONTRACT.defaultThreadWorkspace,
   ): Promise<LinxThreadSummary> {
-    const baseUrl = resolvePodBaseUrl(webId);
+    const baseUrl = identity.selectedPodRootUri;
     const id = makeUUID();
     const now = new Date();
     const nowIso = now.toISOString();
@@ -180,12 +180,12 @@ export class PodChatRepository {
   }
 
   async loadMessages(
-    webId: string,
+    identity: AuthenticatedStorageIdentity,
     threadId: string,
     limit?: number,
     offset = 0,
   ): Promise<LinxChatMessage[]> {
-    const baseUrl = resolvePodBaseUrl(webId);
+    const baseUrl = identity.selectedPodRootUri;
     const response = await this.queryFirstUsefulEndpoint(
       baseUrl,
       messagesQuery({
@@ -205,21 +205,21 @@ export class PodChatRepository {
   }
 
   async appendUserMessage(
-    webId: string,
+    identity: AuthenticatedStorageIdentity,
     threadId: string,
     content: string,
   ): Promise<LinxChatMessage> {
-    return this.appendMessage(webId, threadId, webId, 'user', content);
+    return this.appendMessage(identity, threadId, identity.webId, 'user', content);
   }
 
   async appendAssistantMessage(
-    webId: string,
+    identity: AuthenticatedStorageIdentity,
     threadId: string,
     content: string,
   ): Promise<LinxChatMessage> {
-    const baseUrl = resolvePodBaseUrl(webId);
+    const baseUrl = identity.selectedPodRootUri;
     return this.appendMessage(
-      webId,
+      identity,
       threadId,
       agentUri(baseUrl),
       'assistant',
@@ -228,13 +228,13 @@ export class PodChatRepository {
   }
 
   private async appendMessage(
-    webId: string,
+    identity: AuthenticatedStorageIdentity,
     threadId: string,
     maker: string,
     role: LinxMessageRole,
     content: string,
   ): Promise<LinxChatMessage> {
-    const baseUrl = resolvePodBaseUrl(webId);
+    const baseUrl = identity.selectedPodRootUri;
     const now = new Date();
     const id = makeUUID();
 

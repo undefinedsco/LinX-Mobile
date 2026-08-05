@@ -21,4 +21,8 @@ export {
   type DestinationMode,
   type DestinationPickerScreenProps,
 } from './DestinationPickerScreen';
+export { StructuredResourceScreen } from './StructuredResourceScreen';
+export { PendingChangesScreen } from './PendingChangesScreen';
+export { FilesSidecarInspectorSheet } from './FilesSidecarInspectorSheet';
+export { FilesDirectoryTree, FilesTreeDrawer } from './FilesDirectoryTree';
 export type { FilesStackParamList } from './navigation';

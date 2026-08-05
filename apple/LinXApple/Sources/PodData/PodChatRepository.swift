@@ -3,9 +3,12 @@ import OSLog
 
 @MainActor
 struct PodChatRepository {
+    typealias PodRootProvider = @MainActor @Sendable () throws -> URL
+
     private let client: PodSPARQLClient
     private let bootstrapper: PodBootstrapper
     private let bootstrapMarkerStore: PodBootstrapMarkerStore
+    private let podRootProvider: PodRootProvider
 
     private struct ThreadMappingResult {
         let summaries: [LinxThreadSummary]
@@ -19,11 +22,13 @@ struct PodChatRepository {
 
     init(
         client: PodSPARQLClient,
+        podRootProvider: @escaping PodRootProvider,
         bootstrapMarkerStore: PodBootstrapMarkerStore = PodBootstrapMarkerStore()
     ) {
         self.client = client
         self.bootstrapper = PodBootstrapper(client: client)
         self.bootstrapMarkerStore = bootstrapMarkerStore
+        self.podRootProvider = podRootProvider
     }
 
     func bootstrap(webID: String, modelID: String, force: Bool = false) async throws {
@@ -35,7 +40,7 @@ struct PodChatRepository {
             return
         }
 
-        try await bootstrapper.bootstrap(webID: webID, modelID: modelID)
+        try await bootstrapper.bootstrap(baseURL: podRootProvider(), modelID: modelID)
         do {
             try await bootstrapMarkerStore.markCompleted(webID: webID, chatID: AppConstants.defaultChatID)
         } catch {
@@ -46,7 +51,7 @@ struct PodChatRepository {
     }
 
     func listThreads(webID: String, limit: Int = AppConstants.pageSize) async throws -> [LinxThreadSummary] {
-        let baseURL = try PodStoragePaths.podBaseURL(forWebID: webID)
+        let baseURL = try podRootProvider()
         let chatURI = PodStoragePaths.chatURI(baseURL: baseURL, chatID: AppConstants.defaultChatID)
         LinxDiagnostics.podRepository.info("listThreads start limit=\(limit, privacy: .public) webIDHash=\(LinxDiagnostics.fingerprint(webID), privacy: .public) baseHost=\(baseURL.host ?? "-", privacy: .private) basePath=\(baseURL.path, privacy: .private) baseURLHash=\(LinxDiagnostics.fingerprint(url: baseURL), privacy: .public) chatURI=\(chatURI, privacy: .private) chatURIHash=\(LinxDiagnostics.fingerprint(chatURI), privacy: .public)")
         return try await queryThreadEndpoints(
@@ -100,6 +105,7 @@ struct PodChatRepository {
             summaries.append(LinxThreadSummary(
                 id: threadID,
                 title: title,
+                workspace: binding["workspace"]?.value,
                 createdAt: createdAt,
                 updatedAt: updatedAt
             ))
@@ -168,7 +174,7 @@ struct PodChatRepository {
         limit: Int?,
         offset: Int
     ) async throws -> [LinxChatMessage] {
-        let baseURL = try PodStoragePaths.podBaseURL(forWebID: webID)
+        let baseURL = try podRootProvider()
         let threadURI = PodStoragePaths.threadURI(baseURL: baseURL, chatID: AppConstants.defaultChatID, threadID: threadID)
         let response = try await queryChatEndpoints(
             baseURL: baseURL,
@@ -208,7 +214,7 @@ struct PodChatRepository {
         title: String = AppConstants.defaultThreadTitle,
         workspace: String = AppConstants.defaultThreadWorkspace
     ) async throws -> LinxThreadSummary {
-        let baseURL = try PodStoragePaths.podBaseURL(forWebID: webID)
+        let baseURL = try podRootProvider()
         let now = Date()
         let threadID = UUID().uuidString
         let indexURL = PodStoragePaths.chatIndexResource(baseURL: baseURL, chatID: AppConstants.defaultChatID)
@@ -224,7 +230,13 @@ struct PodChatRepository {
             )
         )
 
-        return LinxThreadSummary(id: threadID, title: title, createdAt: now, updatedAt: now)
+        return LinxThreadSummary(
+            id: threadID,
+            title: title,
+            workspace: workspace,
+            createdAt: now,
+            updatedAt: now
+        )
     }
 
     func appendUserMessage(
@@ -247,7 +259,7 @@ struct PodChatRepository {
         threadID: String,
         content: String
     ) async throws -> LinxChatMessage {
-        let baseURL = try PodStoragePaths.podBaseURL(forWebID: webID)
+        let baseURL = try podRootProvider()
         return try await appendMessage(
             webID: webID,
             threadID: threadID,
@@ -266,7 +278,7 @@ struct PodChatRepository {
         content: String,
         status: LinxMessageStatus
     ) async throws -> LinxChatMessage {
-        let baseURL = try PodStoragePaths.podBaseURL(forWebID: webID)
+        let baseURL = try podRootProvider()
         let now = Date()
         let messageID = UUID().uuidString
         let resourceURL = PodStoragePaths.messageResource(baseURL: baseURL, chatID: AppConstants.defaultChatID, date: now)

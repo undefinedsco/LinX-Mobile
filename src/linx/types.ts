@@ -2,6 +2,7 @@ export type LinxLaunchPhase =
   | 'restoring'
   | 'unauthenticated'
   | 'authenticating'
+  | 'selecting-storage'
   | 'bootstrapping'
   | 'ready'
   | 'error';
@@ -23,6 +24,13 @@ export interface LinxAuthSession {
   refreshToken: string;
   accessTokenExpirationDate: string;
   idToken?: string;
+  /** Explicit storage bindings discovered from the authenticated WebID profile. */
+  storageCandidates?: string[];
+  /** Canonical storage selected from storageCandidates; never inferred from WebID. */
+  selectedPodRootUri?: string;
+  storageBindingSource?:
+    | 'solid-storage'
+    | 'service-provider-selection';
 }
 
 export interface LinxThreadSummary {

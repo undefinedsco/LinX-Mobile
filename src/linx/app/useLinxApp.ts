@@ -12,21 +12,42 @@ import {
 import {
   AuthenticatedFilePodTransport,
   AuthenticatedPodFileTransfer,
+  ApprovalSubscriptionService,
+  FavoriteService,
+  FilesScopeService,
+  FilesSceneStore,
+  ProposalService,
+  SidecarService,
+  SourceImportService,
   PodFileRepository,
+  StructuredResourceService,
+  StructuredViewStateStore,
 } from '../files/data';
+import {
+  isFilesUriWithinStorage,
+  normalizeChatFilesEntryScope,
+  normalizeFilesContainerUri,
+} from '../files/contract';
 import { podFileTransfer } from '../files/native/PodFileTransfer';
 import {
   type FilesExperienceState,
   useFilesExperience,
 } from '../files/state';
 import { PodClient } from '../pod/client';
-import { resolvePodBaseUrl } from '../pod/paths';
 import { PodChatRepository } from '../pod/repository';
 
 export interface LinxAppState {
   chat: LinxChatAppState;
   files: FilesExperienceState;
   podRoot: string | null;
+  filesWorkflows: {
+    proposals: ProposalService;
+    structured: StructuredResourceService;
+    viewStateStore: StructuredViewStateStore;
+    sourceImport: SourceImportService;
+    sidecars: SidecarService;
+    approvalSubscription: ApprovalSubscriptionService;
+  } | null;
   removeTemporaryFile(localUri: string): Promise<void>;
 }
 
@@ -35,6 +56,8 @@ export interface LinxAppState {
  * session, token refresh path, Pod client, and logout boundary.
  */
 export function useLinxApp(): LinxAppState {
+  const structuredViewStateStore = useMemo(() => new StructuredViewStateStore(), []);
+  const filesSceneStore = useMemo(() => new FilesSceneStore(), []);
   const services = useMemo(() => {
     const authController = new LinxAuthController();
     const podClient = new PodClient(authController);
@@ -50,10 +73,7 @@ export function useLinxApp(): LinxAppState {
     repository: services.chatRepository,
   });
   const podRoot = useMemo(
-    () =>
-      chatController.session
-        ? resolvePodBaseUrl(chatController.session.webId)
-        : null,
+    () => chatController.session?.selectedPodRootUri ?? null,
     [chatController.session],
   );
   const fileServices = useMemo(() => {
@@ -64,18 +84,63 @@ export function useLinxApp(): LinxAppState {
       services.authController,
       podRoot,
     );
+    const repository = new PodFileRepository({
+      podRootUrl: podRoot,
+      transport: new AuthenticatedFilePodTransport(
+        services.podClient,
+        podRoot,
+      ),
+      transfer,
+    });
+    const proposalService = new ProposalService(
+      repository,
+      services.podClient,
+      chatController.session?.webId ?? '',
+    );
     return {
       transfer,
-      repository: new PodFileRepository({
-        podRootUrl: podRoot,
-        transport: new AuthenticatedFilePodTransport(
-          services.podClient,
-          podRoot,
-        ),
-        transfer,
-      }),
+      repository,
+      scopeService: new FilesScopeService(repository),
+      favoriteService: new FavoriteService(repository, services.podClient),
+      proposals: proposalService,
+      sourceImport: new SourceImportService(
+        repository,
+        services.podClient,
+        proposalService,
+      ),
+      sidecars: new SidecarService(
+        repository,
+        services.podClient,
+        proposalService,
+      ),
+      approvalSubscription: new ApprovalSubscriptionService(
+        podRoot,
+        services.podClient,
+      ),
+      structured: new StructuredResourceService(repository, proposalService),
     };
-  }, [podRoot, services]);
+  }, [chatController.session?.webId, podRoot, services]);
+
+  const workspaceContainerUri = useMemo(() => {
+    if (!podRoot) return null;
+    const candidate = chatController.selectedThread?.workspace;
+    if (!candidate) return null;
+    const normalized = normalizeFilesContainerUri(candidate);
+    return normalized && isFilesUriWithinStorage(normalized, podRoot)
+      ? normalized
+      : null;
+  }, [chatController.selectedThread?.workspace, podRoot]);
+
+  const chatFilesScope = useMemo(() => {
+    if (!podRoot) return null;
+    const scope = normalizeChatFilesEntryScope({
+      podRootUri: podRoot,
+      workspaceUri: workspaceContainerUri ?? podRoot,
+      attachmentUris: [],
+      runtimeArtifactUris: [],
+    });
+    return scope.kind === 'chat-files' ? scope : null;
+  }, [podRoot, workspaceContainerUri]);
 
   const logoutRef = useRef<() => Promise<void>>(chatController.logout);
   const handleFilesAuthExpired = useCallback(
@@ -86,6 +151,11 @@ export function useLinxApp(): LinxAppState {
     repository: fileServices?.repository ?? null,
     session: chatController.session,
     podRoot,
+    scopeService: fileServices?.scopeService ?? null,
+    workspaceContainerUri,
+    chatFilesScope,
+    favoriteService: fileServices?.favoriteService ?? null,
+    sceneStore: filesSceneStore,
     onAuthExpired: handleFilesAuthExpired,
   });
   const resetFiles = files.reset;
@@ -130,6 +200,14 @@ export function useLinxApp(): LinxAppState {
     chat,
     files,
     podRoot,
+    filesWorkflows: fileServices ? {
+      proposals: fileServices.proposals,
+      structured: fileServices.structured,
+      viewStateStore: structuredViewStateStore,
+      sourceImport: fileServices.sourceImport,
+      sidecars: fileServices.sidecars,
+      approvalSubscription: fileServices.approvalSubscription,
+    } : null,
     removeTemporaryFile,
   };
 }

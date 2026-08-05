@@ -6,3 +6,7 @@ export {
   type FilesRepository,
   type UseFilesExperienceOptions,
 } from './useFilesExperience';
+export {
+  useStructuredResource,
+  type StructuredResourceState,
+} from './useStructuredResource';

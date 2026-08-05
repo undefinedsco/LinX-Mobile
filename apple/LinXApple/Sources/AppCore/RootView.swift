@@ -50,6 +50,16 @@ struct RootView: View {
                 errorMessage: authController.lastErrorMessage,
                 onLogin: {}
             )
+        case .selectingStorage:
+            StorageSelectionView(
+                candidates: authController.session?.storageCandidates ?? [],
+                errorMessage: authController.lastErrorMessage,
+                onSelect: authController.selectStorage,
+                onRetry: {
+                    Task { await authController.retryStorageDiscovery() }
+                },
+                onLogout: logout
+            )
         case .authenticated:
             authenticatedContent
         }
@@ -74,12 +84,87 @@ struct RootView: View {
     }
 }
 
+private struct StorageSelectionView: View {
+    let candidates: [String]
+    let errorMessage: String?
+    let onSelect: (String) -> Void
+    let onRetry: () -> Void
+    let onLogout: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Choose Storage", systemImage: "externaldrive.connected.to.line.below")
+                            .font(.title2.bold())
+                        Text("LinX found more than one storage location for this WebID. Choose the canonical Pod used by Files and Chat.")
+                            .foregroundStyle(.secondary)
+                    }
+                    .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 18, trailing: 20))
+                }
+
+                if candidates.isEmpty == false {
+                    Section("Storage locations") {
+                        ForEach(candidates, id: \.self) { candidate in
+                            Button {
+                                onSelect(candidate)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "externaldrive.fill")
+                                        .foregroundStyle(LinxChatPalette.accent)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(displayName(candidate))
+                                            .font(.body.weight(.medium))
+                                        Text(candidate)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("storage.option.\(candidate)")
+                        }
+                    }
+                }
+
+                if let errorMessage {
+                    Section {
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    } footer: {
+                        Text("The Pod root is read only from solid:storage. LinX will not guess it from the WebID path.")
+                    }
+                }
+
+                Section {
+                    Button("Check Again", action: onRetry)
+                    Button("Sign Out", role: .destructive, action: onLogout)
+                }
+            }
+            .navigationTitle("Storage")
+        }
+    }
+
+    private func displayName(_ value: String) -> String {
+        guard let url = URL(string: value) else { return value }
+        if url.path == "/" || url.path.isEmpty { return url.host ?? value }
+        return "\(url.host ?? "Pod")\(url.path)"
+    }
+}
+
 private enum LinxPrimaryTab: Hashable {
     case chat
     case files
 }
 
 private struct AuthenticatedScene: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var chatModel: ChatExperienceModel
     @ObservedObject var filesModel: FilesExperienceModel
     let onLogout: () -> Void
@@ -113,6 +198,22 @@ private struct AuthenticatedScene: View {
                     Label("Files", systemImage: "folder")
                 }
                 .tag(LinxPrimaryTab.files)
+        }
+        .task {
+            filesModel.updateChatContext(workspaceURI: chatModel.selectedThread?.workspace)
+            filesModel.setFilesVisible(selection == .files && scenePhase == .active)
+        }
+        .onChange(of: chatModel.selectedThread) { _, thread in
+            filesModel.updateChatContext(workspaceURI: thread?.workspace)
+        }
+        .onChange(of: selection) { _, value in
+            filesModel.setFilesVisible(value == .files && scenePhase == .active)
+        }
+        .onChange(of: scenePhase) { _, value in
+            filesModel.setFilesVisible(selection == .files && value == .active)
+        }
+        .onDisappear {
+            filesModel.setFilesVisible(false)
         }
     }
 }

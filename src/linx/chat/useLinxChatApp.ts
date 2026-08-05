@@ -4,6 +4,7 @@ import { isAuthExpiredError } from '../errors';
 import { LinxAuthController } from '../auth/oidc';
 import { PodClient } from '../pod/client';
 import { PodChatRepository } from '../pod/repository';
+import { storageIdentityForSession } from '../files/contract';
 import {
   createRemoteCompletion,
   LinxAppAbortError,
@@ -40,7 +41,9 @@ export interface LinxChatAppState {
   isUsingCachedFallback: boolean;
   canLoadMoreMessages: boolean;
   errorMessage?: string;
+  storageCandidates: string[];
   login(): Promise<void>;
+  selectStorage(podRootUri: string): Promise<void>;
   logout(): Promise<void>;
   retry(): Promise<void>;
   newChat(): Promise<void>;
@@ -258,7 +261,7 @@ export function useLinxChatApp(
 
   const loadMessagesForThread = useCallback(
     async (
-      webId: string,
+      activeSession: LinxAuthSession,
       thread: LinxThreadSummary,
       limit: number = loadedMessageLimit.current,
     ): Promise<MessageLoadResult> => {
@@ -267,7 +270,11 @@ export function useLinxChatApp(
       setIsLoadingMessages(true);
 
       try {
-        const loaded = await repository.loadMessages(webId, thread.id, limit);
+        const loaded = await repository.loadMessages(
+          storageIdentityForSession(activeSession),
+          thread.id,
+          limit,
+        );
         if (
           messageLoadId.current !== requestId ||
           selectedThreadRef.current?.id !== thread.id
@@ -290,8 +297,8 @@ export function useLinxChatApp(
         setHasLoadedAllMessages(loaded.length < limit);
         setIsUsingCachedFallback(false);
         setErrorMessage(undefined);
-        await saveMessagesSnapshot(webId, thread.id, nextMessages);
-        await saveRecentThreadId(webId, thread.id);
+        await saveMessagesSnapshot(activeSession.webId, thread.id, nextMessages);
+        await saveRecentThreadId(activeSession.webId, thread.id);
         return 'loaded';
       } catch (error) {
         if (isAuthExpiredError(error)) {
@@ -305,7 +312,11 @@ export function useLinxChatApp(
           return 'loaded';
         }
 
-        const cachedMessages = await loadMessagesSnapshot(webId, thread.id, limit);
+        const cachedMessages = await loadMessagesSnapshot(
+          activeSession.webId,
+          thread.id,
+          limit,
+        );
         if (cachedMessages.length > 0) {
           setMessagesState(cachedMessages);
           setHasLoadedAllMessages(cachedMessages.length < limit);
@@ -332,16 +343,30 @@ export function useLinxChatApp(
       setIsUsingCachedFallback(false);
       setSession(nextSession);
 
+      if (!nextSession.selectedPodRootUri) {
+        resetChatState();
+        setSession(nextSession);
+        setPhase('selecting-storage');
+        setErrorMessage(
+          (nextSession.storageCandidates?.length ?? 0) === 0
+            ? 'WebID 未声明可用的 storage，请在服务提供方修复后重试。'
+            : undefined,
+        );
+        return;
+      }
+
+      const storageIdentity = storageIdentityForSession(nextSession);
+
       const didApplyCache = await applyLaunchSnapshot(nextSession.webId);
 
       try {
         const [modelId] = await Promise.all([
           resolvePreferredModelId(nextSession),
-          repository.bootstrap(nextSession.webId, LINX_CONTRACT.defaultModelId),
+          repository.bootstrap(storageIdentity, LINX_CONTRACT.defaultModelId),
         ]);
         setActiveModelId(modelId);
 
-        const loadedThreads = await repository.listThreads(nextSession.webId);
+        const loadedThreads = await repository.listThreads(storageIdentity);
         const sortedThreads = sortThreads(loadedThreads);
 
         if (sortedThreads.length === 0 && (didApplyCache || hasVisibleChatData())) {
@@ -367,7 +392,7 @@ export function useLinxChatApp(
 
         if (threadToSelect) {
           const loadResult = await loadMessagesForThread(
-            nextSession.webId,
+            nextSession,
             threadToSelect,
             LINX_CONTRACT.pageSize,
           );
@@ -401,6 +426,7 @@ export function useLinxChatApp(
       hasVisibleChatData,
       loadMessagesForThread,
       repository,
+      resetChatState,
       resetMessagePaging,
       resolvePreferredModelId,
       setMessagesState,
@@ -457,6 +483,17 @@ export function useLinxChatApp(
     }
   }, [authController, bootstrap]);
 
+  const selectStorage = useCallback(async (podRootUri: string) => {
+    setErrorMessage(undefined);
+    try {
+      const nextSession = await authController.selectStorage(podRootUri);
+      await bootstrap(nextSession);
+    } catch (error) {
+      setErrorMessage(resolveErrorMessage(error));
+      setPhase('selecting-storage');
+    }
+  }, [authController, bootstrap]);
+
   const logout = useCallback(async () => {
     const webId = session?.webId;
     await authController.logout();
@@ -471,13 +508,13 @@ export function useLinxChatApp(
   }, [authController, resetChatState, session?.webId]);
 
   const retry = useCallback(async () => {
-    const current = session ?? (await authController.getSession());
+    const current = await authController.restore();
     if (current) {
       await bootstrap(current);
       return;
     }
     setPhase('unauthenticated');
-  }, [authController, bootstrap, session]);
+  }, [authController, bootstrap]);
 
   const newChat = useCallback(async () => {
     if (!session) {
@@ -525,7 +562,7 @@ export function useLinxChatApp(
       }
 
       try {
-        await loadMessagesForThread(session.webId, thread, LINX_CONTRACT.pageSize);
+        await loadMessagesForThread(session, thread, LINX_CONTRACT.pageSize);
       } catch (error) {
         if (isAuthExpiredError(error)) {
           await handleAuthExpired();
@@ -557,9 +594,10 @@ export function useLinxChatApp(
       sendAbortController.current = abortController;
 
       try {
+        const storageIdentity = storageIdentityForSession(session);
         let thread = selectedThreadRef.current;
         if (!thread) {
-          const createdThread = await repository.createThread(session.webId);
+          const createdThread = await repository.createThread(storageIdentity);
           thread = createdThread;
           setThreadsState([createdThread, ...threadsRef.current]);
           setSelectedThreadState(createdThread);
@@ -569,11 +607,11 @@ export function useLinxChatApp(
         }
 
         const persistedHistory = await repository.loadMessages(
-          session.webId,
+          storageIdentity,
           thread.id,
         );
         const userMessage = await repository.appendUserMessage(
-          session.webId,
+          storageIdentity,
           thread.id,
           trimmed,
         );
@@ -596,7 +634,7 @@ export function useLinxChatApp(
         });
 
         const assistantMessage = await repository.appendAssistantMessage(
-          session.webId,
+          storageIdentity,
           thread.id,
           completion.content,
         );
@@ -610,7 +648,7 @@ export function useLinxChatApp(
           await saveMessagesSnapshot(session.webId, thread.id, nextMessages);
         }
 
-        const refreshedThreads = await repository.listThreads(session.webId);
+        const refreshedThreads = await repository.listThreads(storageIdentity);
         if (refreshedThreads.length > 0) {
           setThreadsState(refreshedThreads);
           await saveThreadsSnapshot(session.webId, threadsRef.current);
@@ -664,7 +702,7 @@ export function useLinxChatApp(
     loadedMessageLimit.current += LINX_CONTRACT.pageSize;
     try {
       await loadMessagesForThread(
-        session.webId,
+        session,
         selectedThreadRef.current,
         loadedMessageLimit.current,
       );
@@ -702,7 +740,9 @@ export function useLinxChatApp(
     canLoadMoreMessages:
       Boolean(selectedThread) && !hasLoadedAllMessages && !isLoadingMessages,
     errorMessage,
+    storageCandidates: session?.storageCandidates ?? [],
     login,
+    selectStorage,
     logout,
     retry,
     newChat,

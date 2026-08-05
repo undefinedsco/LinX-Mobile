@@ -534,6 +534,79 @@ describe('PodFileRepository uploads, downloads and transfers', () => {
     });
   });
 
+  test('creates nested containers once for a directory upload', async () => {
+    const transport = new ScriptedTransport([
+      response(404),
+      response(201),
+      response(404),
+      response(201),
+    ]);
+    const transfer = new FakeTransfer();
+    transfer.uploadResults.push(response(201), response(201));
+    const repository = makeRepository(transport, transfer);
+
+    const progress = await repository.uploadFiles({
+      containerUrl: podRoot,
+      candidates: [
+        {
+          ...upload('one.txt'),
+          relativePath: 'Imported Folder/Nested/one.txt',
+        },
+        {
+          ...upload('two.txt'),
+          relativePath: 'Imported Folder/Nested/two.txt',
+        },
+      ],
+    });
+
+    expect(progress).toMatchObject({ completedCount: 2, succeededCount: 2 });
+    expect(transport.requests).toEqual([
+      expect.objectContaining({
+        url: `${podRoot}Imported%20Folder/`,
+        method: 'HEAD',
+      }),
+      expect.objectContaining({
+        url: `${podRoot}Imported%20Folder/`,
+        method: 'MKCOL',
+      }),
+      expect.objectContaining({
+        url: `${podRoot}Imported%20Folder/Nested/`,
+        method: 'HEAD',
+      }),
+      expect.objectContaining({
+        url: `${podRoot}Imported%20Folder/Nested/`,
+        method: 'MKCOL',
+      }),
+    ]);
+    expect(transfer.uploadRequests.map(request => request.url).sort()).toEqual([
+      `${podRoot}Imported%20Folder/Nested/one.txt`,
+      `${podRoot}Imported%20Folder/Nested/two.txt`,
+    ]);
+  });
+
+  test('reports an invalid directory relative path without network I/O', async () => {
+    const transport = new ScriptedTransport([]);
+    const transfer = new FakeTransfer();
+    const repository = makeRepository(transport, transfer);
+
+    const progress = await repository.uploadFiles({
+      containerUrl: podRoot,
+      candidates: [
+        {
+          ...upload('secret.txt'),
+          relativePath: 'Imported Folder/../secret.txt',
+        },
+      ],
+    });
+
+    expect(progress).toMatchObject({ completedCount: 1, succeededCount: 0 });
+    expect(progress.failures).toEqual([
+      expect.objectContaining({ error: expect.objectContaining({ code: 'invalidName' }) }),
+    ]);
+    expect(transport.requests).toHaveLength(0);
+    expect(transfer.uploadRequests).toHaveLength(0);
+  });
+
   test('aborts the batch and rethrows an unauthorized upload', async () => {
     const transfer = new FakeTransfer();
     transfer.uploadImplementation = async request => {
@@ -580,7 +653,7 @@ describe('PodFileRepository uploads, downloads and transfers', () => {
   });
 
   test('uses WebDAV COPY with a scoped Destination and no overwrite', async () => {
-    const transport = new ScriptedTransport([response(201)]);
+    const transport = new ScriptedTransport([response(201), response(404)]);
     const repository = makeRepository(transport);
 
     const copied = await repository.copy({
@@ -617,7 +690,7 @@ describe('PodFileRepository uploads, downloads and transfers', () => {
   });
 
   test('falls back to streamed download and conditional upload for a regular file', async () => {
-    const transport = new ScriptedTransport([response(501)]);
+    const transport = new ScriptedTransport([response(501), response(404)]);
     const transfer = new FakeTransfer();
     transfer.downloadResults.push({
       ...response(200, {
@@ -645,10 +718,48 @@ describe('PodFileRepository uploads, downloads and transfers', () => {
     expect(transfer.removedUris).toEqual(['file:///tmp/report.md']);
   });
 
+  test('copies a metadata companion with owner rewrite during fallback transfer', async () => {
+    const transport = new ScriptedTransport([
+      response(501),
+      response(200, {
+        body: [
+          '@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .',
+          '@prefix stat: <http://www.w3.org/ns/posix/stat#> .',
+          `<${podRoot}report.md> rdfs:label "Report" ; stat:size 42 .`,
+        ].join('\n'),
+      }),
+      response(204),
+    ]);
+    const transfer = new FakeTransfer();
+    transfer.downloadResults.push({
+      ...response(200, { headers: { 'Content-Type': 'text/markdown', ETag: '"source"' } }),
+      localUri: 'file:///tmp/report.md',
+    });
+    transfer.uploadResults.push(response(201, { headers: { ETag: '"copy"' } }));
+    const repository = makeRepository(transport, transfer);
+
+    await repository.copy({
+      entry: fileEntry('report.md'),
+      destinationContainerUrl: `${podRoot}Archive/`,
+    });
+
+    expect(transport.requests[1]).toMatchObject({
+      url: `${podRoot}report.md.meta`,
+      method: 'GET',
+    });
+    expect(transport.requests[2]).toMatchObject({
+      url: `${podRoot}Archive/report.md.meta`,
+      method: 'PATCH',
+    });
+    expect(transport.requests[2].body).toContain(`<${podRoot}Archive/report.md>`);
+    expect(transport.requests[2].body).not.toContain('posix/stat#size>');
+  });
+
   test('rolls back a fallback MOVE destination when deleting the source fails', async () => {
     const source = fileEntry('report.md', '"source"');
     const transport = new ScriptedTransport([
       response(405),
+      response(404),
       response(412),
       response(204),
     ]);
@@ -674,6 +785,10 @@ describe('PodFileRepository uploads, downloads and transfers', () => {
     expect(transport.requests).toEqual([
       expect.objectContaining({ method: 'MOVE' }),
       expect.objectContaining({
+        url: `${source.url}.meta`,
+        method: 'GET',
+      }),
+      expect.objectContaining({
         url: source.url,
         method: 'DELETE',
         headers: { 'If-Match': '"source"' },
@@ -690,6 +805,7 @@ describe('PodFileRepository uploads, downloads and transfers', () => {
     const transport = new ScriptedTransport([
       response(200, { headers: { ETag: '"current"' } }),
       response(204),
+      response(404),
     ]);
     const repository = makeRepository(transport);
     const entry = fileEntry('notes.txt');
@@ -702,6 +818,10 @@ describe('PodFileRepository uploads, downloads and transfers', () => {
         method: 'DELETE',
         headers: { 'If-Match': '"current"' },
       }),
+      expect.objectContaining({
+        url: `${entry.url}.meta`,
+        method: 'HEAD',
+      }),
     ]);
 
     await expect(
@@ -710,7 +830,7 @@ describe('PodFileRepository uploads, downloads and transfers', () => {
         destinationContainerUrl: 'https://evil.example/',
       }),
     ).rejects.toMatchObject({ code: 'outsidePod' });
-    expect(transport.requests).toHaveLength(2);
+    expect(transport.requests).toHaveLength(3);
   });
 });
 

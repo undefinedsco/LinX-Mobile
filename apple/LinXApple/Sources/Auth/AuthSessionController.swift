@@ -2,6 +2,7 @@ import AppAuth
 import Foundation
 import OSLog
 import UIKit
+import UndefinedsModels
 
 @MainActor
 protocol AuthSessionStoring: AnyObject {
@@ -23,6 +24,7 @@ final class AuthSessionController: ObservableObject {
     typealias DynamicRegistrationHandler = @MainActor (OIDServiceConfiguration) async throws -> String
     typealias PresenterProvider = @MainActor () throws -> UIViewController
     typealias AuthorizationPresenter = @MainActor (OIDAuthorizationRequest, UIViewController) async throws -> OIDAuthState
+    typealias StorageDiscoveryHandler = @MainActor (String, String?, Bool) async throws -> PodStorageBindingDiscovery
     typealias AccessTokenCompletion = (String?, Error?) -> Void
     typealias AccessTokenAction = @MainActor (OIDAuthState, Bool, @escaping AccessTokenCompletion) -> Void
 
@@ -36,6 +38,7 @@ final class AuthSessionController: ObservableObject {
     private let presenterProvider: PresenterProvider
     private let authorizationPresenter: AuthorizationPresenter?
     private let accessTokenAction: AccessTokenAction
+    private let storageDiscoveryHandler: StorageDiscoveryHandler?
 
     private var authState: OIDAuthState?
     private var currentAuthorizationFlow: OIDExternalUserAgentSession?
@@ -59,13 +62,15 @@ final class AuthSessionController: ObservableObject {
             return presenter
         },
         authorizationPresenter: AuthorizationPresenter? = nil,
-        accessTokenAction: AccessTokenAction? = nil
+        accessTokenAction: AccessTokenAction? = nil,
+        storageDiscoveryHandler: StorageDiscoveryHandler? = nil
     ) {
         self.discoverOIDC = discoverOIDC
         self.registerDynamicClient = registerDynamicClient
         self.keychain = keychain
         self.presenterProvider = presenterProvider
         self.authorizationPresenter = authorizationPresenter
+        self.storageDiscoveryHandler = storageDiscoveryHandler
         self.accessTokenAction = accessTokenAction ?? { authState, _, completion in
             authState.performAction { accessToken, _, error in
                 completion(accessToken, error)
@@ -74,7 +79,7 @@ final class AuthSessionController: ObservableObject {
     }
 
     var isAuthenticated: Bool {
-        session != nil
+        phase == .authenticated && session?.selectedPodRootURI != nil
     }
 
     func restore() async {
@@ -105,8 +110,16 @@ final class AuthSessionController: ObservableObject {
             }
 
             self.authState = authState
-            session = AuthenticatedSessionSnapshot(webID: metadata.webID, clientID: metadata.clientID)
-            phase = .authenticated
+            session = AuthenticatedSessionSnapshot(
+                webID: metadata.webID,
+                clientID: metadata.clientID,
+                issuer: metadata.issuer ?? AppConstants.issuerURL.absoluteString,
+                storageCandidates: metadata.storageCandidates ?? [],
+                selectedPodRootURI: metadata.selectedPodRootURI,
+                storageBindingSource: metadata.storageBindingSource
+            )
+            phase = .selectingStorage
+            await resolveStorageBinding()
             LinxDiagnostics.auth.info("restore succeeded webIDHash=\(LinxDiagnostics.fingerprint(metadata.webID), privacy: .public)")
         } catch {
             LinxDiagnostics.auth.error("restore failed error=\(error.localizedDescription, privacy: .private) errorHash=\(LinxDiagnostics.fingerprint(error.localizedDescription), privacy: .public)")
@@ -143,9 +156,14 @@ final class AuthSessionController: ObservableObject {
 
             let webID = try JWTUtilities.extractWebID(fromIDToken: idToken)
             self.authState = authState
-            session = AuthenticatedSessionSnapshot(webID: webID, clientID: clientID)
+            session = AuthenticatedSessionSnapshot(
+                webID: webID,
+                clientID: clientID,
+                issuer: discovery.issuer.absoluteString
+            )
             try persistCurrentState(webID: webID, clientID: clientID)
-            phase = .authenticated
+            phase = .selectingStorage
+            await resolveStorageBinding()
             LinxDiagnostics.auth.info("login succeeded webIDHash=\(LinxDiagnostics.fingerprint(webID), privacy: .public)")
         } catch {
             failLogin(with: error)
@@ -170,6 +188,46 @@ final class AuthSessionController: ObservableObject {
         keychain.clearSession()
         phase = .unauthenticated
         lastErrorMessage = message
+    }
+
+    func retryStorageDiscovery() async {
+        guard authState != nil, session != nil else {
+            expireSession()
+            return
+        }
+        lastErrorMessage = nil
+        phase = .selectingStorage
+        await resolveStorageBinding()
+    }
+
+    func selectStorage(_ storageURI: String) {
+        guard let snapshot = session else { return }
+        switch FilesContractURI.selectStorageBinding(
+            solidStorageURIs: snapshot.storageCandidates,
+            selectedPodRootURI: storageURI,
+            selectedByServiceProvider: true
+        ) {
+        case .selected(let binding):
+            session = AuthenticatedSessionSnapshot(
+                webID: snapshot.webID,
+                clientID: snapshot.clientID,
+                issuer: snapshot.issuer,
+                storageCandidates: snapshot.storageCandidates,
+                selectedPodRootURI: binding.rootUri,
+                storageBindingSource: binding.source
+            )
+            do {
+                try persistCurrentState(webID: snapshot.webID, clientID: snapshot.clientID)
+                lastErrorMessage = nil
+                phase = .authenticated
+            } catch {
+                lastErrorMessage = error.localizedDescription
+                phase = .selectingStorage
+            }
+        case .failure:
+            lastErrorMessage = "The selected storage is no longer bound to this WebID."
+            phase = .selectingStorage
+        }
     }
 
     func handleRedirect(url: URL) {
@@ -455,11 +513,77 @@ final class AuthSessionController: ObservableObject {
         lastErrorMessage = error.localizedDescription
     }
 
+    private func resolveStorageBinding() async {
+        guard let snapshot = session else { return }
+        do {
+            let selectedByServiceProvider = snapshot.storageBindingSource == .serviceProviderSelection
+            let discovery: PodStorageBindingDiscovery
+            if let storageDiscoveryHandler {
+                discovery = try await storageDiscoveryHandler(
+                    snapshot.webID,
+                    snapshot.selectedPodRootURI,
+                    selectedByServiceProvider
+                )
+            } else {
+                discovery = try await PodStorageBindingService(authProvider: self).discover(
+                    webID: snapshot.webID,
+                    selectedPodRootURI: snapshot.selectedPodRootURI,
+                    selectedByServiceProvider: selectedByServiceProvider
+                )
+            }
+            switch discovery.selection {
+            case .selected(let binding):
+                session = AuthenticatedSessionSnapshot(
+                    webID: snapshot.webID,
+                    clientID: snapshot.clientID,
+                    issuer: snapshot.issuer,
+                    storageCandidates: discovery.candidates,
+                    selectedPodRootURI: binding.rootUri,
+                    storageBindingSource: binding.source
+                )
+                try persistCurrentState(webID: snapshot.webID, clientID: snapshot.clientID)
+                lastErrorMessage = nil
+                phase = .authenticated
+            case .failure(let code, let candidates):
+                session = AuthenticatedSessionSnapshot(
+                    webID: snapshot.webID,
+                    clientID: snapshot.clientID,
+                    issuer: snapshot.issuer,
+                    storageCandidates: candidates
+                )
+                try persistCurrentState(webID: snapshot.webID, clientID: snapshot.clientID)
+                phase = .selectingStorage
+                switch code {
+                case .selectionRequired:
+                    lastErrorMessage = nil
+                case .missingStorage:
+                    lastErrorMessage = "This WebID does not advertise a solid:storage location."
+                case .invalidBinding:
+                    lastErrorMessage = "The previously selected storage binding is no longer available."
+                }
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard phase != .unauthenticated else { return }
+            lastErrorMessage = error.localizedDescription
+            phase = .selectingStorage
+        }
+    }
+
     private func persistCurrentState(webID: String, clientID: String) throws {
         guard let authState else { return }
         let data = try NSKeyedArchiver.archivedData(withRootObject: authState, requiringSecureCoding: true)
         try keychain.saveAuthState(data)
-        try keychain.saveSessionMetadata(.init(webID: webID, clientID: clientID))
+        let snapshot = session
+        try keychain.saveSessionMetadata(.init(
+            webID: webID,
+            clientID: clientID,
+            issuer: snapshot?.issuer,
+            storageCandidates: snapshot?.storageCandidates,
+            selectedPodRootURI: snapshot?.selectedPodRootURI,
+            storageBindingSource: snapshot?.storageBindingSource
+        ))
         try keychain.saveRegisteredClientID(clientID)
     }
 }

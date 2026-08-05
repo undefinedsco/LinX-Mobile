@@ -59,6 +59,20 @@ function makeExperience(
   overrides: Partial<FilesExperienceState> = {},
 ): FilesExperienceState {
   const entries = overrides.entries ?? [FOLDER, FILE];
+  const {
+    primaryScope = 'all',
+    locationScope = { kind: 'all' },
+    entryScope = { kind: 'all' },
+    setPrimaryScope = jest.fn(),
+    favorites = [],
+    favoriteUrls = new Set<string>(),
+    toggleFavorite = jest.fn().mockResolvedValue(undefined),
+    restoredSceneTarget = null,
+    workspaceContainerUri = null,
+    setSceneResourceUrl = jest.fn(),
+    consumeRestoredSceneTarget = jest.fn(),
+    ...rest
+  } = overrides;
   return {
     podRoot: ROOT,
     currentContainerUrl: ROOT,
@@ -74,6 +88,17 @@ function makeExperience(
     isSelectionMode: false,
     activeOperation: null,
     uploadProgress: null,
+    primaryScope,
+    locationScope,
+    entryScope,
+    setPrimaryScope,
+    favorites,
+    favoriteUrls,
+    toggleFavorite,
+    restoredSceneTarget,
+    workspaceContainerUri,
+    setSceneResourceUrl,
+    consumeRestoredSceneTarget,
     setSearchText: jest.fn(),
     setSort: jest.fn(),
     refresh: jest.fn().mockResolvedValue(undefined),
@@ -105,7 +130,7 @@ function makeExperience(
     saveText: jest.fn().mockResolvedValue(DOCUMENT),
     downloadToCache: jest.fn().mockResolvedValue('file:///cache/notes.md'),
     listFolders: jest.fn().mockResolvedValue([]),
-    ...overrides,
+    ...rest,
   };
 }
 

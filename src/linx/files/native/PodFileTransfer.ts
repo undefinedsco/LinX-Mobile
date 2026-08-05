@@ -1,7 +1,9 @@
 import NativePodFileTransfer, {
   type DownloadRequest,
+  type DirectoryUploadEntry,
   type TransferProgressEvent,
   type TransferResult,
+  type TemporaryFileInspection,
   type UploadRequest,
 } from './NativePodFileTransfer';
 import { podFileErrorCopy } from '../copy';
@@ -13,6 +15,8 @@ export type {
   TransferProgressEvent,
   TransferResult,
   UploadRequest,
+  DirectoryUploadEntry,
+  TemporaryFileInspection,
 } from './NativePodFileTransfer';
 
 function validateRequestId(requestId: string): void {
@@ -88,8 +92,65 @@ export const podFileTransfer = {
     return NativePodFileTransfer.removeTemporaryFile(localUri);
   },
 
+  inspectTemporaryFile(
+    localUri: string,
+    maxTextBytes: number,
+  ): Promise<TemporaryFileInspection> {
+    if (!localUri || !Number.isFinite(maxTextBytes) || maxTextBytes < 0 || maxTextBytes > 10 * 1024 * 1024) {
+      throw new Error('Temporary file inspection is invalid.');
+    }
+    return NativePodFileTransfer.inspectTemporaryFile(localUri, maxTextBytes);
+  },
+
+  downloadExternalSource(input: {
+    requestId: string;
+    url: string;
+    suggestedFileName: string;
+    timeoutMs: number;
+  }): Promise<TransferResult> {
+    let source: URL;
+    try {
+      source = new URL(input.url);
+    } catch {
+      throw new Error('Source URL is invalid.');
+    }
+    if (
+      (source.protocol !== 'https:' && source.protocol !== 'http:') ||
+      source.username ||
+      source.password ||
+      source.hash
+    ) {
+      throw new Error('Source URL must be HTTP or HTTPS without credentials or a fragment.');
+    }
+    const scopedParent = new URL('.', source);
+    return this.download({
+      ...input,
+      podRoot: scopedParent.href,
+      headers: [
+        {name: 'Accept', value: 'text/html, text/*;q=0.9, application/pdf;q=0.8, application/octet-stream;q=0.1'},
+        {name: 'Cache-Control', value: 'no-store'},
+      ],
+    });
+  },
+
   clearTemporaryFiles(): Promise<number> {
     return NativePodFileTransfer.clearTemporaryFiles();
+  },
+
+  async enumerateDirectory(directoryUri: string): Promise<DirectoryUploadEntry[]> {
+    if (!directoryUri) throw new Error('Directory URI is required.');
+    const entries = await NativePodFileTransfer.enumerateDirectory(directoryUri);
+    return entries.map(entry => {
+      const segments = entry.relativePath.split('/');
+      if (
+        segments.length === 0 ||
+        segments.some(segment => !segment || segment === '.' || segment === '..' || /[\\\0]/.test(segment)) ||
+        segments.at(-1) !== entry.name
+      ) {
+        throw new Error('Directory entry contains an invalid relative path.');
+      }
+      return { ...entry };
+    });
   },
 
   onProgress(

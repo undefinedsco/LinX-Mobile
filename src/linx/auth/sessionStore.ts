@@ -31,7 +31,23 @@ export async function loadAuthSession(): Promise<LinxAuthSession | null> {
     ) {
       return null;
     }
-    return parsed as LinxAuthSession;
+    return {
+      ...(parsed as LinxAuthSession),
+      storageCandidates: Array.isArray(parsed.storageCandidates)
+        ? parsed.storageCandidates.filter(
+            (value): value is string => typeof value === 'string',
+          )
+        : [],
+      selectedPodRootUri:
+        typeof parsed.selectedPodRootUri === 'string'
+          ? parsed.selectedPodRootUri
+          : undefined,
+      storageBindingSource:
+        parsed.storageBindingSource === 'solid-storage' ||
+        parsed.storageBindingSource === 'service-provider-selection'
+          ? parsed.storageBindingSource
+          : undefined,
+    };
   } catch {
     return null;
   }

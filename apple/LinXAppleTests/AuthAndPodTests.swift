@@ -1,4 +1,5 @@
 import AppAuth
+import UndefinedsModels
 import XCTest
 @testable import LinXApple
 
@@ -23,13 +24,15 @@ final class AuthAndPodTests: XCTestCase {
         XCTAssertEqual(try JWTUtilities.extractWebID(fromIDToken: token), "https://subject.example/profile/card#me")
     }
 
-    func testPodBaseURLResolver() throws {
-        let url = try PodStoragePaths.podBaseURL(forWebID: "https://alice.example/profile/card#me")
-        XCTAssertEqual(url.absoluteString, "https://alice.example/")
+    func testStorageBindingNeverInfersPodFromWebID() {
+        XCTAssertEqual(
+            FilesContractURI.selectStorageBinding(solidStorageURIs: []),
+            .failure(code: .missingStorage, candidates: [])
+        )
     }
 
     func testChatSPARQLEndpointsPreferRootThenConcreteChatContainer() throws {
-        let baseURL = try PodStoragePaths.podBaseURL(forWebID: "https://alice.example/profile/card#me")
+        let baseURL = try XCTUnwrap(URL(string: "https://alice.example/"))
         let endpoints = PodStoragePaths.chatSPARQLEndpoints(baseURL: baseURL, chatID: AppConstants.defaultChatID)
 
         XCTAssertEqual(endpoints.map(\.absoluteString), [
@@ -674,7 +677,9 @@ final class AuthAndPodTests: XCTestCase {
         await controller.restore()
 
         XCTAssertEqual(controller.phase, .authenticated)
-        XCTAssertEqual(controller.session, .init(webID: testWebID, clientID: "client-id"))
+        XCTAssertEqual(controller.session?.webID, testWebID)
+        XCTAssertEqual(controller.session?.clientID, "client-id")
+        XCTAssertEqual(controller.session?.selectedPodRootURI, "https://alice.example/")
         XCTAssertNil(controller.lastErrorMessage)
         XCTAssertEqual(store.clearSessionCount, 0)
     }
@@ -1022,6 +1027,7 @@ final class AuthAndPodTests: XCTestCase {
                 podRootURL: URL(string: "https://alice.example/"),
                 transport: transport
             ),
+            podRootProvider: { URL(string: "https://alice.example/")! },
             bootstrapMarkerStore: markerStore
         )
 
@@ -1239,7 +1245,18 @@ final class AuthAndPodTests: XCTestCase {
                 }
                 return authorizationAuthState
             },
-            accessTokenAction: accessTokenAction
+            accessTokenAction: accessTokenAction,
+            storageDiscoveryHandler: { _, selected, selectedByServiceProvider in
+                let root = "https://alice.example/"
+                return PodStorageBindingDiscovery(
+                    candidates: [root],
+                    selection: FilesContractURI.selectStorageBinding(
+                        solidStorageURIs: [root],
+                        selectedPodRootURI: selected,
+                        selectedByServiceProvider: selectedByServiceProvider
+                    )
+                )
+            }
         )
     }
 
@@ -1278,7 +1295,7 @@ final class AuthAndPodTests: XCTestCase {
     }
 
     private func chatEndpointURLs() throws -> (root: String, concrete: String) {
-        let baseURL = try PodStoragePaths.podBaseURL(forWebID: testWebID)
+        let baseURL = try XCTUnwrap(URL(string: "https://alice.example/"))
         let endpoints = PodStoragePaths.chatSPARQLEndpoints(baseURL: baseURL, chatID: AppConstants.defaultChatID)
         return (endpoints[0].absoluteString, endpoints[1].absoluteString)
     }
@@ -1306,6 +1323,7 @@ final class AuthAndPodTests: XCTestCase {
                 podRootURL: URL(string: "https://alice.example/"),
                 transport: transport
             ),
+            podRootProvider: { URL(string: "https://alice.example/")! },
             bootstrapMarkerStore: bootstrapMarkerStore
         )
     }

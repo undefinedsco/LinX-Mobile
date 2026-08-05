@@ -4,6 +4,7 @@ import {
   FlatList,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -24,6 +25,97 @@ import {
   transferProgressValues,
 } from './filePresentation';
 import type { FilesLoadState } from '../state/useFilesExperience';
+import type { FilesPrimaryScope } from '../state/useFilesExperience';
+
+export type FilesViewMode = 'list' | 'grid';
+
+export function FilesScopeBar({
+  activeScope,
+  isDark,
+  viewMode,
+  onChangeScope,
+  onChangeViewMode,
+}: {
+  activeScope: FilesPrimaryScope;
+  isDark: boolean;
+  viewMode: FilesViewMode;
+  onChangeScope(value: FilesPrimaryScope): void;
+  onChangeViewMode(value: FilesViewMode): void;
+}) {
+  const colors = linxColors(isDark);
+  const scopes: Array<{ value: FilesPrimaryScope; label: string }> = [
+    { value: 'all', label: '全部' },
+    { value: 'recent', label: '最近' },
+    { value: 'chat-files', label: 'Chat Files' },
+  ];
+  return (
+    <View style={[styles.scopeBar, { borderBottomColor: colors.border }]}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scopeScroll}>
+        {scopes.map(scope => (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: activeScope === scope.value }}
+            key={scope.value}
+            onPress={() => onChangeScope(scope.value)}
+            style={[
+              styles.scopeChip,
+              {
+                backgroundColor: activeScope === scope.value ? colors.selected : colors.surface,
+                borderColor: activeScope === scope.value ? LinxPalette.accent : colors.border,
+              },
+            ]}>
+            <Text style={[styles.scopeChipText, { color: colors.text }]}>{scope.label}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+      <Pressable
+        accessibilityLabel={viewMode === 'list' ? '切换网格视图' : '切换列表视图'}
+        accessibilityRole="button"
+        onPress={() => onChangeViewMode(viewMode === 'list' ? 'grid' : 'list')}
+        style={[styles.viewToggle, { borderColor: colors.border }]}>
+        <Text style={{ color: colors.text }}>{viewMode === 'list' ? '▦' : '☷'}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+export function FilesFilterBar({
+  activeMimeGroup,
+  activeTag,
+  isDark,
+  tags,
+  onMimeGroup,
+  onTag,
+}: {
+  activeMimeGroup: string;
+  activeTag: string | null;
+  isDark: boolean;
+  tags: string[];
+  onMimeGroup(value: string): void;
+  onTag(value: string | null): void;
+}) {
+  const colors = linxColors(isDark);
+  const values = [
+    ['all', '所有类型'],
+    ['text', '文本'],
+    ['structured', '结构化'],
+    ['media', '媒体'],
+  ];
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
+      {values.map(([value, label]) => (
+        <Pressable key={value} onPress={() => onMimeGroup(value)} style={styles.filterButton}>
+          <Text style={{ color: activeMimeGroup === value ? LinxPalette.accent : colors.secondaryText }}>{label}</Text>
+        </Pressable>
+      ))}
+      {tags.map(tag => (
+        <Pressable key={tag} onPress={() => onTag(activeTag === tag ? null : tag)} style={styles.filterButton}>
+          <Text style={{ color: activeTag === tag ? LinxPalette.accent : colors.secondaryText }}>#{tag}</Text>
+        </Pressable>
+      ))}
+    </ScrollView>
+  );
+}
 
 export interface FilesMessageBannerProps {
   isDark: boolean;
@@ -138,6 +230,9 @@ export interface FileRowProps {
   onPress(): void;
   onLongPress(): void;
   onMore(): void;
+  favorite?: boolean;
+  grid?: boolean;
+  onToggleFavorite?(): void;
 }
 
 export function FileRow({
@@ -148,6 +243,9 @@ export function FileRow({
   onPress,
   onLongPress,
   onMore,
+  favorite = false,
+  grid = false,
+  onToggleFavorite,
 }: FileRowProps) {
   const colors = linxColors(isDark);
   const isFolder = isContainerEntry(entry);
@@ -186,6 +284,7 @@ export function FileRow({
       }}
       style={({ pressed }) => [
         styles.fileRow,
+        grid && styles.fileGridItem,
         {
           backgroundColor: selected
             ? colors.selected
@@ -249,6 +348,19 @@ export function FileRow({
       ) : null}
       {!selectionMode ? (
         <Pressable
+          accessibilityLabel={favorite ? `取消收藏 ${entry.name}` : `收藏 ${entry.name}`}
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={event => {
+            event.stopPropagation();
+            onToggleFavorite?.();
+          }}
+          style={styles.favoriteButton}>
+          <Text style={{ color: favorite ? LinxPalette.accent : colors.tertiaryText }}>{favorite ? '★' : '☆'}</Text>
+        </Pressable>
+      ) : null}
+      {!selectionMode ? (
+        <Pressable
           accessibilityLabel={filesCopy.moreActions(entry.name)}
           accessibilityRole="button"
           hitSlop={8}
@@ -283,6 +395,9 @@ export interface FilesListProps {
   onToggle(entry: PodFileEntry): void;
   onMore(entry: PodFileEntry): void;
   onAdd(): void;
+  favoriteUrls?: ReadonlySet<string>;
+  onToggleFavorite?(entry: PodFileEntry): void;
+  viewMode?: FilesViewMode;
 }
 
 export function FilesList({
@@ -299,6 +414,9 @@ export function FilesList({
   onToggle,
   onMore,
   onAdd,
+  favoriteUrls = new Set(),
+  onToggleFavorite,
+  viewMode = 'list',
 }: FilesListProps) {
   const colors = linxColors(isDark);
   const renderItem = ({ item }: ListRenderItemInfo<PodFileEntry>) => (
@@ -307,6 +425,9 @@ export function FilesList({
       isDark={isDark}
       onLongPress={() => onToggle(item)}
       onMore={() => onMore(item)}
+      favorite={favoriteUrls.has(item.url)}
+      grid={viewMode === 'grid'}
+      onToggleFavorite={() => onToggleFavorite?.(item)}
       onPress={() => (selectionMode ? onToggle(item) : onOpen(item))}
       selected={selectedUrls.has(item.url)}
       selectionMode={selectionMode}
@@ -346,11 +467,14 @@ export function FilesList({
 
   return (
     <FlatList
+      key={viewMode}
       contentContainerStyle={[
         styles.listContent,
         entries.length === 0 && styles.emptyListContent,
       ]}
       data={entries}
+      numColumns={viewMode === 'grid' ? 2 : 1}
+      columnWrapperStyle={viewMode === 'grid' ? styles.gridColumns : undefined}
       keyExtractor={entry => entry.url}
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
@@ -557,6 +681,33 @@ export function UploadProgressBar({
 }
 
 const styles = StyleSheet.create({
+  scopeBar: {
+    alignItems: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: 8,
+    minHeight: 48,
+    paddingHorizontal: 10,
+  },
+  scopeScroll: { gap: 8, paddingVertical: 7 },
+  scopeChip: {
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    justifyContent: 'center',
+    minHeight: 32,
+    paddingHorizontal: 12,
+  },
+  scopeChipText: { fontSize: 13, fontWeight: '600' },
+  viewToggle: {
+    alignItems: 'center',
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    height: 34,
+    justifyContent: 'center',
+    width: 38,
+  },
+  filterScroll: { gap: 12, minHeight: 34, paddingHorizontal: 14, paddingVertical: 6 },
+  filterButton: { justifyContent: 'center', minHeight: 28 },
   banner: {
     alignItems: 'center',
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -614,6 +765,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
+  fileGridItem: {
+    borderBottomWidth: 0,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    flex: 1,
+    margin: 6,
+    minHeight: 116,
+  },
+  gridColumns: { paddingHorizontal: 6 },
   selectionMark: {
     backgroundColor: 'transparent',
     alignItems: 'center',
@@ -662,6 +822,13 @@ const styles = StyleSheet.create({
     fontSize: 27,
     fontWeight: '300',
     marginLeft: 8,
+  },
+  favoriteButton: {
+    alignItems: 'center',
+    height: 36,
+    justifyContent: 'center',
+    marginLeft: 4,
+    width: 30,
   },
   moreButton: {
     alignItems: 'center',

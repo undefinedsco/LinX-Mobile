@@ -1,4 +1,5 @@
 import Foundation
+import UndefinedsModels
 
 @MainActor
 protocol PodFileRepositoryProviding: AnyObject, Sendable {
@@ -54,14 +55,8 @@ final class PodFileRepository: PodFileRepositoryProviding {
         transport: PodHTTPTransport = .shared,
         requestTimeout: TimeInterval = AppConstants.podRequestTimeout
     ) throws {
-        guard let webID = authController.session?.webID else {
+        guard let rootURL = authController.session?.selectedPodRootURL else {
             throw PodFileError.unauthorized
-        }
-        let rootURL: URL
-        do {
-            rootURL = try PodStoragePaths.podBaseURL(forWebID: webID)
-        } catch {
-            throw PodFileError.unsupportedProvider
         }
         self.init(
             podRootURL: rootURL,
@@ -141,7 +136,7 @@ final class PodFileRepository: PodFileRepositoryProviding {
             else {
                 continue
             }
-            entries.append(PodFileEntry(url: resourceURL))
+            entries.append(PodFileEntry(url: resourceURL, podRootURL: podRootURL))
         }
         return PodFileSort.defaultValue.sorted(entries)
     }
@@ -252,6 +247,7 @@ final class PodFileRepository: PodFileRepositoryProviding {
         return PodFileEntry(
             url: destination,
             kind: .resource,
+            podRootURL: podRootURL,
             metadata: Self.metadata(from: response, byteCount: Int64(bytes.count), mimeType: mimeType)
         )
     }
@@ -322,7 +318,7 @@ final class PodFileRepository: PodFileRepositoryProviding {
 
         try Self.requireSuccess(response)
         let resolvedURL = try resolvedCreatedURL(response: response, expected: destination)
-        return PodFileEntry(url: Self.asContainerURL(resolvedURL), kind: .container)
+        return PodFileEntry(url: Self.asContainerURL(resolvedURL), kind: .container, podRootURL: podRootURL)
     }
 
     func upload(file localURL: URL, to container: URL) async throws -> PodFileEntry {
@@ -425,6 +421,7 @@ final class PodFileRepository: PodFileRepositoryProviding {
         return PodFileEntry(
             url: destination,
             kind: .resource,
+            podRootURL: podRootURL,
             metadata: Self.metadata(
                 from: response,
                 byteCount: values.fileSize.map(Int64.init),
@@ -565,58 +562,41 @@ final class PodFileRepository: PodFileRepositoryProviding {
         try PodURLScope.validate(destination, within: podRootURL)
         guard source != destination else { throw PodFileError.conflict }
 
-        var companionPair: (source: URL, destination: URL)?
-        if preserveCompanion, isContainer == false {
-            let sourceCompanion = PodFileURL.companionURL(for: source)
-            if try await exists(sourceCompanion) {
-                let pair = (sourceCompanion, PodFileURL.companionURL(for: destination))
-                do {
-                    try await transferExact(
-                        pair.0,
-                        destination: pair.1,
-                        method: method,
-                        isContainer: false
-                    )
-                    companionPair = (source: pair.0, destination: pair.1)
-                } catch {
-                    // xpod exposes generated resource metadata at the same `.meta`
-                    // URL as a companion, but that auxiliary resource is read-only.
-                    // In that case the server creates/moves its metadata together
-                    // with the main resource. Writable companions still follow the
-                    // transactional path above.
-                    guard Self.isProviderManagedCompanionError(error, allowConflict: false) else {
-                        throw error
-                    }
-                }
-            }
-        }
-
         do {
             try await transferExact(source, destination: destination, method: method, isContainer: isContainer)
         } catch {
-            // Transfer the companion first so a main-resource failure can be
-            // compensated without ever leaving a successful main move split from
-            // its metadata. Compensation is best-effort; the original error remains
-            // the actionable failure.
-            if let companionPair {
-                if method == "MOVE" {
-                    try? await transferExact(
-                        companionPair.destination,
-                        destination: companionPair.source,
-                        method: "MOVE",
-                        isContainer: false
-                    )
-                } else {
-                    try? await delete(
-                        companionPair.destination,
-                        preserveCompanion: false,
-                        ignoreMissing: true
-                    )
-                }
-            }
             throw error
         }
-        return PodFileEntry(url: destination, kind: isContainer ? .container : .resource)
+
+        if preserveCompanion {
+            do {
+                let copiedCompanion = try await copyMetaSidecar(
+                    sourceOwner: source,
+                    destinationOwner: destination
+                )
+                if method == "MOVE", copiedCompanion {
+                    try await delete(
+                        PodFileURL.companionURL(for: source),
+                        preserveCompanion: false,
+                        ignoreMissing: true,
+                        surfaceProviderManagedConflict: true
+                    )
+                }
+            } catch {
+                await rollbackTransfer(
+                    method: method,
+                    source: source,
+                    destination: destination,
+                    isContainer: isContainer
+                )
+                throw error
+            }
+        }
+        return PodFileEntry(
+            url: destination,
+            kind: isContainer ? .container : .resource,
+            podRootURL: podRootURL
+        )
     }
 
     private func transferExact(
@@ -641,15 +621,17 @@ final class PodFileRepository: PodFileRepositoryProviding {
 
         var read = URLRequest(url: source, timeoutInterval: requestTimeout)
         read.httpMethod = "GET"
-        let readResponse = try await client.send(read)
-        try Self.requireSuccess(readResponse)
+        let readResponse = try await client.download(read)
+        defer { try? fileManager.removeItem(at: readResponse.fileURL) }
+        guard 200 ..< 300 ~= readResponse.statusCode else {
+            throw Self.error(forStatus: readResponse.statusCode)
+        }
 
         var create = URLRequest(url: destination, timeoutInterval: requestTimeout)
         create.httpMethod = "PUT"
         create.setValue(readResponse.value(forHTTPHeaderField: "Content-Type") ?? Self.mimeType(for: source), forHTTPHeaderField: "Content-Type")
         create.setValue("*", forHTTPHeaderField: "If-None-Match")
-        create.httpBody = readResponse.data
-        let createResponse = try await client.send(create)
+        let createResponse = try await client.send(create, bodyFileURL: readResponse.fileURL)
         try Self.requireSuccess(createResponse)
 
         guard method == "MOVE" else { return }
@@ -671,6 +653,66 @@ final class PodFileRepository: PodFileRepositoryProviding {
         }
     }
 
+    private func copyMetaSidecar(sourceOwner: URL, destinationOwner: URL) async throws -> Bool {
+        let sourceMeta = PodFileURL.companionURL(for: sourceOwner)
+        let destinationMeta = PodFileURL.companionURL(for: destinationOwner)
+        var read = URLRequest(url: sourceMeta, timeoutInterval: requestTimeout)
+        read.httpMethod = "GET"
+        read.setValue(
+            "text/turtle, text/plain;q=0.9, application/ld+json;q=0.8, */*;q=0.1",
+            forHTTPHeaderField: "Accept"
+        )
+        let source = try await client.send(read)
+        if source.statusCode == 404 || source.statusCode == 410 { return false }
+        try Self.requireSuccess(source)
+        guard let content = String(data: source.data, encoding: .utf8) else {
+            throw PodFileError.invalidTextEncoding
+        }
+        guard let patch = FilesMetaTransfer.copyPatch(
+            sourceMetaURI: sourceMeta.absoluteString,
+            sourceOwnerURI: sourceOwner.absoluteString,
+            destinationMetaURI: destinationMeta.absoluteString,
+            destinationOwnerURI: destinationOwner.absoluteString,
+            content: content
+        ) else { return false }
+
+        var write = URLRequest(url: destinationMeta, timeoutInterval: requestTimeout)
+        write.httpMethod = "PATCH"
+        write.setValue("application/sparql-update", forHTTPHeaderField: "Content-Type")
+        write.httpBody = Data(patch.utf8)
+        let response = try await client.send(write)
+        if [405, 409, 501].contains(response.statusCode),
+           Self.isProviderManagedMetadataDeleteConflict(response.data) {
+            return false
+        }
+        try Self.requireSuccess(response)
+        return true
+    }
+
+    private func rollbackTransfer(
+        method: String,
+        source: URL,
+        destination: URL,
+        isContainer: Bool
+    ) async {
+        try? await delete(
+            PodFileURL.companionURL(for: destination),
+            preserveCompanion: false,
+            ignoreMissing: true,
+            surfaceProviderManagedConflict: true
+        )
+        if method == "MOVE" {
+            try? await transferExact(
+                destination,
+                destination: source,
+                method: "MOVE",
+                isContainer: isContainer
+            )
+        } else {
+            try? await delete(destination, preserveCompanion: false, ignoreMissing: true)
+        }
+    }
+
     private func delete(
         _ source: URL,
         preserveCompanion: Bool,
@@ -680,7 +722,7 @@ final class PodFileRepository: PodFileRepositoryProviding {
     ) async throws {
         try PodURLScope.validate(source, within: podRootURL)
 
-        if preserveCompanion, PodFileURL.isContainer(source) == false {
+        if preserveCompanion {
             let companion = PodFileURL.companionURL(for: source)
             if try await exists(companion) {
                 var read = URLRequest(url: companion, timeoutInterval: requestTimeout)

@@ -74,12 +74,13 @@ enum PodSPARQLBuilder {
         """
         \(prefixes)
 
-        SELECT ?thread ?title ?createdAt ?updatedAt
+        SELECT ?thread ?title ?workspace ?createdAt ?updatedAt
         WHERE {
           ?thread a sioc:Thread ;
                   sioc:has_parent <\(chatURI)> ;
                   dcterms:created ?createdAt .
           OPTIONAL { ?thread dcterms:title ?title . }
+          OPTIONAL { ?thread udfs:workspace ?workspace . }
           OPTIONAL { ?thread dcterms:modified ?updatedAt . }
         }
         ORDER BY DESC(COALESCE(?updatedAt, ?createdAt))

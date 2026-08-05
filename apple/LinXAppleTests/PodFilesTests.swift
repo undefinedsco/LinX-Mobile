@@ -1,4 +1,5 @@
 import XCTest
+import UndefinedsModels
 @testable import LinXApple
 
 final class PodFilePrimitiveTests: XCTestCase {
@@ -272,6 +273,48 @@ final class AuthenticatedPodHTTPClientTests: XCTestCase {
         XCTAssertEqual(request.cachePolicy, .reloadIgnoringLocalCacheData)
         XCTAssertEqual(request.timeoutInterval, 7)
         XCTAssertEqual(auth.forceRefreshCalls, [false])
+    }
+
+    @MainActor
+    func testClientAuthorizesOnlyTheSameOriginNotificationService() async throws {
+        let auth = FilesTestAuthProvider()
+        let requests = FilesRequestLog()
+        let root = try XCTUnwrap(URL(string: "https://pod.example/alice/"))
+        let client = AuthenticatedPodHTTPClient(
+            authProvider: auth,
+            podRootURL: root,
+            transport: PodHTTPTransport { request in
+                await requests.record(request)
+                return Self.response(for: request, status: 201)
+            }
+        )
+
+        let endpoint = try XCTUnwrap(URL(
+            string: "https://pod.example/.notifications/WebSocketChannel2023/"
+        ))
+        _ = try await client.sendNotificationService(URLRequest(url: endpoint))
+
+        let acceptedRequests = await requests.requests
+        let accepted = try XCTUnwrap(acceptedRequests.first)
+        XCTAssertEqual(accepted.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
+        XCTAssertEqual(auth.forceRefreshCalls, [false])
+
+        for rejected in [
+            "https://pod.example/admin/",
+            "https://evil.example/.notifications/WebSocketChannel2023/",
+        ] {
+            do {
+                _ = try await client.sendNotificationService(URLRequest(
+                    url: try XCTUnwrap(URL(string: rejected))
+                ))
+                XCTFail("Expected notification endpoint rejection")
+            } catch let error as PodFileError {
+                XCTAssertEqual(error, .outsidePod)
+            }
+        }
+        XCTAssertEqual(auth.forceRefreshCalls, [false])
+        let finalRequests = await requests.requests
+        XCTAssertEqual(finalRequests.count, 1)
     }
 
     @MainActor
@@ -630,6 +673,28 @@ final class FilesExperienceModelTests: XCTestCase {
     }
 
     @MainActor
+    func testUnchangedChatContextDoesNotRetryFailedFilesLoad() async throws {
+        let root = try XCTUnwrap(URL(string: "https://pod.example/alice/"))
+        let repository = FilesModelTestRepository(root: root)
+        repository.listResults[root] = .failure(.offline)
+        let model = FilesExperienceModel(repository: repository)
+
+        await model.bootstrapIfNeeded()
+        XCTAssertEqual(repository.listCalls, [root])
+        XCTAssertEqual(model.loadState, .failed(.offline))
+
+        model.updateChatContext(workspaceURI: nil)
+        try await Task.sleep(nanoseconds: 20_000_000)
+        XCTAssertEqual(repository.listCalls, [root])
+        XCTAssertEqual(model.loadState, .failed(.offline))
+
+        repository.listResults[root] = .success([])
+        await model.retry()
+        XCTAssertEqual(repository.listCalls, [root, root])
+        XCTAssertEqual(model.loadState, .loaded)
+    }
+
+    @MainActor
     private func waitUntil(
         _ predicate: @MainActor () -> Bool,
         file: StaticString = #filePath,
@@ -641,6 +706,535 @@ final class FilesExperienceModelTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 5_000_000)
         }
         XCTFail("Timed out waiting for condition", file: file, line: line)
+    }
+}
+
+final class FilesStructuredWorkflowTests: XCTestCase {
+    @MainActor
+    func testOrderedBatchPinsOnlyFirstETagAndStagesWorkflowResourcesInOrder() async throws {
+        let fixture = try makeStructuredFixture()
+        let transport = FilesWorkflowRecordingTransport()
+        let proposals = FilesProposalService(
+            repository: fixture.repository,
+            actorWebID: "https://pod.example/alice/profile/card#me",
+            workflowTransport: transport
+        )
+        let service = FilesStructuredResourceService(
+            repository: fixture.repository,
+            proposals: proposals
+        )
+
+        let staged = try await service.stageCellChanges(
+            snapshot: fixture.snapshot,
+            drafts: fixture.drafts
+        )
+
+        XCTAssertEqual(staged.map(\.sequence), [1, 2])
+        XCTAssertEqual(staged[0].baseEtag, #""source-v1""#)
+        XCTAssertNil(staged[1].baseEtag)
+        let writes = await transport.allWrites()
+        XCTAssertEqual(writes.count, 6)
+        XCTAssertEqual(writes[0].uri, staged[0].proposalResourceUri)
+        XCTAssertTrue(writes[1].uri.contains("/.data/approvals/"))
+        XCTAssertTrue(writes[2].uri.contains("/.data/inbox/files/"))
+        XCTAssertEqual(writes[3].uri, staged[1].proposalResourceUri)
+        XCTAssertTrue(writes.allSatisfy(\.ifNoneMatch))
+    }
+
+    @MainActor
+    func testOrderedBatchReportsPartialFailureWithoutRollingBackEarlierWorkflow() async throws {
+        let fixture = try makeStructuredFixture()
+        let transport = FilesWorkflowRecordingTransport(failingWriteNumber: 4)
+        let proposals = FilesProposalService(
+            repository: fixture.repository,
+            actorWebID: "https://pod.example/alice/profile/card#me",
+            workflowTransport: transport
+        )
+        let service = FilesStructuredResourceService(
+            repository: fixture.repository,
+            proposals: proposals
+        )
+
+        do {
+            _ = try await service.stageCellChanges(snapshot: fixture.snapshot, drafts: fixture.drafts)
+            XCTFail("Expected the second proposal workflow to fail")
+        } catch let error as FilesWorkflowError {
+            XCTAssertEqual(error.status, 500)
+        }
+
+        let writes = await transport.allWrites()
+        let successful = await transport.successfulResourceURIs()
+        XCTAssertEqual(writes.count, 4)
+        XCTAssertEqual(successful.count, 3)
+        XCTAssertTrue(successful.contains(where: { $0.contains("/.data/proposals/cell/") }))
+        XCTAssertTrue(successful.contains(where: { $0.contains("/.data/approvals/") }))
+        XCTAssertTrue(successful.contains(where: { $0.contains("/.data/inbox/files/") }))
+        XCTAssertFalse(successful.contains(writes[3].uri))
+    }
+
+    @MainActor
+    func testWhiteboardUndoRedoRestoresTheCompleteDeviceLocalLayout() {
+        let controller = WhiteboardLayoutController()
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+        let before = StructuredViewStateV1.WhiteboardState(
+            camera: .init(x: 0, y: 0, zoom: 1),
+            nodes: [
+                .init(subjectUri: "urn:subject:a", x: 10, y: 20, width: 210, height: 120, zIndex: 0, groupId: nil),
+                .init(subjectUri: "urn:subject:b", x: 260, y: 20, width: 210, height: 120, zIndex: 1, groupId: nil),
+            ],
+            groups: [],
+            relations: []
+        )
+        let after = StructuredViewStateV1.WhiteboardState(
+            camera: .init(x: 42, y: -18, zoom: 1.5),
+            hiddenSubjectUris: ["urn:subject:hidden"],
+            nodes: [
+                .init(subjectUri: "urn:subject:a", x: 80, y: 90, width: 320, height: 180, zIndex: 4, groupId: "group-1"),
+                .init(subjectUri: "urn:subject:b", x: 430, y: 90, width: 210, height: 120, zIndex: 5, groupId: "group-1"),
+            ],
+            groups: [.init(id: "group-1", title: "People", color: "#697A8F")],
+            relations: [
+                .init(
+                    id: "relation-1",
+                    fromSubjectUri: "urn:subject:a",
+                    toSubjectUri: "urn:subject:b",
+                    label: "knows",
+                    predicate: "https://schema.org/knows"
+                ),
+            ]
+        )
+
+        controller.synchronize(before)
+        manager.beginUndoGrouping()
+        controller.replace(after, undoFrom: before, undoManager: manager, actionName: "Edit board")
+        manager.endUndoGrouping()
+        XCTAssertEqual(controller.layout, after)
+
+        controller.undo(using: manager)
+        XCTAssertEqual(controller.layout, before)
+
+        controller.redo(using: manager)
+        XCTAssertEqual(controller.layout, after)
+    }
+
+    @MainActor
+    private func makeStructuredFixture() throws -> (
+        repository: FilesModelTestRepository,
+        snapshot: FilesStructuredSnapshot,
+        drafts: [FilesStructuredCellDraft]
+    ) {
+        let root = try XCTUnwrap(URL(string: "https://pod.example/alice/"))
+        let documentURL = root.appendingPathComponent("private/people.ttl")
+        let source = """
+        @prefix schema: <https://schema.org/> .
+        <#alice> schema:name "Alice" ; schema:status "Todo" .
+        """
+        let repository = FilesModelTestRepository(root: root)
+        let entry = PodFileEntry(
+            url: documentURL,
+            metadata: PodFileMetadata(mimeType: "text/turtle", etag: #""source-v1""#)
+        )
+        let document = PodTextDocument(
+            url: documentURL,
+            text: source,
+            mimeType: "text/turtle",
+            etag: #""source-v1""#,
+            byteCount: Int64(source.utf8.count)
+        )
+        let projection = FilesStructuredResource.project(
+            documentURI: documentURL.absoluteString,
+            source: source,
+            mimeType: "text/turtle"
+        )
+        let subject = try XCTUnwrap(projection.rows.first?.subject)
+        let name = try XCTUnwrap(projection.rows.first?.cells.first(where: {
+            $0.predicate == "https://schema.org/name"
+        }))
+        let status = try XCTUnwrap(projection.rows.first?.cells.first(where: {
+            $0.predicate == "https://schema.org/status"
+        }))
+        let snapshot = FilesStructuredSnapshot(
+            entry: entry,
+            document: document,
+            canonicalProjection: projection,
+            projection: projection,
+            pendingProposals: []
+        )
+        return (
+            repository,
+            snapshot,
+            [
+                FilesStructuredCellDraft(
+                    subject: subject,
+                    predicate: name.predicate,
+                    previousValues: name.values,
+                    nextValues: ["Alicia"],
+                    reason: "Correct name"
+                ),
+                FilesStructuredCellDraft(
+                    subject: subject,
+                    predicate: status.predicate,
+                    previousValues: status.values,
+                    nextValues: ["Doing"],
+                    reason: "Move card"
+                ),
+            ]
+        )
+    }
+}
+
+final class FilesAdvancedServicesTests: XCTestCase {
+    @MainActor
+    func testScopesMergeOnlyDirectRootsAndBoundRecentResults() async throws {
+        let root = try XCTUnwrap(URL(string: "https://pod.example/alice/"))
+        let workspace = root.appendingPathComponent("workspaces/current", isDirectory: true)
+        let shared = PodFileEntry(url: root.appendingPathComponent("shared.ttl"))
+        let rootFolder = PodFileEntry(url: root.appendingPathComponent("Documents", isDirectory: true))
+        let workspaceEntry = PodFileEntry(url: workspace.appendingPathComponent("board.ttl"))
+        let repository = FilesModelTestRepository(root: root)
+        repository.listResults[root] = .success([rootFolder, shared])
+        repository.listResults[workspace] = .success([shared, workspaceEntry])
+        let service = FilesScopeService(repository: repository)
+
+        let all = try await service.load(
+            primaryScope: .all,
+            container: nil,
+            workspace: workspace,
+            chatScope: nil
+        )
+
+        XCTAssertEqual(repository.listCalls, [root, workspace])
+        XCTAssertEqual(all.map(\.url), [rootFolder.url, shared.url, workspaceEntry.url])
+
+        let recentRepository = FilesModelTestRepository(root: root)
+        let resources = (0 ..< 205).map { index in
+            PodFileEntry(url: root.appendingPathComponent("file-\(String(format: "%03d", index)).txt"))
+        }
+        recentRepository.listResults[root] = .success(resources)
+        for (index, entry) in resources.enumerated() {
+            recentRepository.metadataResults[entry.url] = .success(PodFileMetadata(
+                modifiedAt: Date(timeIntervalSince1970: TimeInterval(index))
+            ))
+        }
+
+        let recent = try await FilesScopeService(repository: recentRepository).load(
+            primaryScope: .recent,
+            container: nil,
+            workspace: nil,
+            chatScope: nil
+        )
+
+        XCTAssertEqual(recentRepository.metadataCalls.count, FilesContractV1.recentScanLimit)
+        XCTAssertEqual(recent.count, FilesContractV1.recentDisplayLimit)
+        XCTAssertEqual(recent.first?.name, "file-199.txt")
+        XCTAssertEqual(recent.last?.name, "file-180.txt")
+    }
+
+    @MainActor
+    func testChatScopeUsesOnlyExplicitInPodArtifactsAndWorkspaceChildren() async throws {
+        let root = try XCTUnwrap(URL(string: "https://pod.example/alice/"))
+        let workspace = root.appendingPathComponent("workspaces/current", isDirectory: true)
+        let workspaceEntry = PodFileEntry(url: workspace.appendingPathComponent("notes.md"))
+        let attachment = root.appendingPathComponent("chat/photo.png")
+        let artifact = root.appendingPathComponent("runtime/result.json")
+        let repository = FilesModelTestRepository(root: root)
+        repository.listResults[workspace] = .success([workspaceEntry])
+        repository.metadataResults[attachment] = .success(PodFileMetadata(mimeType: "image/png"))
+        repository.metadataResults[artifact] = .success(PodFileMetadata(mimeType: "application/json"))
+
+        let result = try await FilesScopeService(repository: repository).load(
+            primaryScope: .chat,
+            container: nil,
+            workspace: nil,
+            chatScope: FilesChatScope(
+                workspaceURI: workspace.absoluteString,
+                attachmentURIs: [attachment.absoluteString, "https://evil.example/stolen.txt"],
+                runtimeArtifactURIs: [artifact.absoluteString, attachment.absoluteString]
+            )
+        )
+
+        XCTAssertEqual(result.map(\.url), [workspaceEntry.url, attachment, artifact])
+        XCTAssertTrue(result.first(where: { $0.url == workspaceEntry.url })?.tags.contains("workspace") == true)
+        XCTAssertTrue(result.first(where: { $0.url == attachment })?.tags.contains("attachment") == true)
+        XCTAssertTrue(result.first(where: { $0.url == artifact })?.tags.contains("runtime-artifact") == true)
+        XCTAssertEqual(Set(repository.metadataCalls), Set([attachment, artifact]))
+    }
+
+    @MainActor
+    func testDeviceLocalStateRestoresLegacySceneWithoutTreeNodeIdentity() throws {
+        let suiteName = "FilesAdvancedServicesTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let webID = "https://id.example/alice#me"
+        let rootURI = "https://pod.example/alice/"
+        let resourceURI = "\(rootURI)Documents/report.md"
+        let legacy = try JSONSerialization.data(withJSONObject: [
+            "fileId": resourceURI,
+            "treeNodeId": "obsolete-web-node",
+        ])
+        defaults.set(legacy, forKey: FilesSceneStorage.key(webID: webID))
+
+        let scene = FilesSceneStore(defaults: defaults).load(
+            webID: webID,
+            fallbackContainerURI: rootURI
+        )
+
+        XCTAssertEqual(scene?.resourceUri, resourceURI)
+        XCTAssertEqual(scene?.containerUri, "\(rootURI)Documents/")
+
+        let documentURI = "\(rootURI)private/people.ttl"
+        var state = StructuredViewStateV1.defaultValue(documentURI: documentURI)
+        state.viewMode = .whiteboard
+        state.whiteboard.camera = .init(x: 42, y: -5, zoom: 1.5)
+        let store = FilesStructuredViewStateStore(defaults: defaults)
+        store.save(state, webID: webID)
+
+        XCTAssertEqual(store.load(webID: webID, documentURI: documentURI), state)
+        XCTAssertNil(defaults.object(forKey: "\(documentURI).meta"))
+    }
+
+    @MainActor
+    func testFavoriteUsesRelationshipResourceAndETagDelete() async throws {
+        let root = try XCTUnwrap(URL(string: "https://pod.example/alice/"))
+        let target = PodFileEntry(url: root.appendingPathComponent("Documents/report.md"))
+        let requests = FilesRequestLog()
+        let statuses = FilesHTTPStatusSequence([200, 200, 201, 200, 204])
+        let client = AuthenticatedPodHTTPClient(
+            authProvider: FilesTestAuthProvider(),
+            podRootURL: root,
+            transport: PodHTTPTransport { request in
+                await requests.record(request)
+                let status = await statuses.next()
+                let headers = request.httpMethod == "HEAD" && request.url?.path.contains("favorites/files-") == true
+                    ? ["ETag": #""favorite-v1""#] : [:]
+                return Self.response(request, status: status, headers: headers)
+            }
+        )
+        let service = FilesFavoriteService(
+            repository: FilesModelTestRepository(root: root),
+            client: client
+        )
+
+        let favorite = try await service.add(
+            target,
+            container: root.appendingPathComponent("Documents", isDirectory: true)
+        )
+        try await service.remove(targetURI: target.url.absoluteString)
+
+        XCTAssertEqual(favorite.targetUri, target.url.absoluteString)
+        XCTAssertEqual(favorite.scene.resourceUri, target.url.absoluteString)
+        XCTAssertEqual(favorite.scene.containerUri, "https://pod.example/alice/Documents/")
+        let recorded = await requests.requests
+        XCTAssertEqual(recorded.map(\.httpMethod), ["HEAD", "HEAD", "PUT", "HEAD", "DELETE"])
+        XCTAssertEqual(recorded[2].value(forHTTPHeaderField: "If-None-Match"), "*")
+        XCTAssertEqual(recorded[4].value(forHTTPHeaderField: "If-Match"), #""favorite-v1""#)
+        XCTAssertNotNil(FilesWorkflow.parseFavorite(
+            String(decoding: recorded[2].httpBody ?? Data(), as: UTF8.self),
+            resourceURI: recorded[2].url!.absoluteString
+        ))
+
+        let resourceURI = try FilesWorkflow.favoriteResourceURI(
+            podRootURI: root.absoluteString,
+            targetURI: target.url.absoluteString
+        )
+        let persisted = FilesFavoriteTarget(
+            id: "\(resourceURI)#favorite",
+            targetUri: target.url.absoluteString,
+            title: target.name,
+            scene: FilesSceneTarget(
+                resourceUri: target.url.absoluteString,
+                containerUri: "https://pod.example/alice/Documents/"
+            ),
+            createdAt: "2026-08-05T00:00:00.000Z"
+        )
+        let racedRepository = FilesModelTestRepository(root: root)
+        racedRepository.textResults[URL(string: resourceURI)!] = .success(PodTextDocument(
+            url: URL(string: resourceURI)!,
+            text: try FilesWorkflow.renderFavorite(persisted),
+            mimeType: "text/turtle",
+            etag: #""favorite-v1""#,
+            byteCount: 1
+        ))
+        let racedStatuses = FilesHTTPStatusSequence([200, 200, 412])
+        let racedService = FilesFavoriteService(
+            repository: racedRepository,
+            client: AuthenticatedPodHTTPClient(
+                authProvider: FilesTestAuthProvider(),
+                podRootURL: root,
+                transport: PodHTTPTransport { request in
+                    Self.response(request, status: await racedStatuses.next())
+                }
+            )
+        )
+
+        let restored = try await racedService.add(
+            target,
+            container: root.appendingPathComponent("Documents", isDirectory: true)
+        )
+        XCTAssertEqual(restored, persisted)
+    }
+
+    @MainActor
+    func testSidecarUsesActualLinkedMetadataAndStagesACPForReview() async throws {
+        let root = try XCTUnwrap(URL(string: "https://pod.example/alice/"))
+        let owner = root.appendingPathComponent("private/people.ttl")
+        let requests = FilesRequestLog()
+        let transport = PodHTTPTransport { request in
+            await requests.record(request)
+            let url = request.url!.absoluteString
+            if request.httpMethod == "HEAD", url == owner.absoluteString {
+                return Self.response(request, status: 200, headers: [
+                    "Link": "<./linked-meta.ttl>; rel=\"describedby\", <../policies/people.acr>; rel=\"http://www.w3.org/ns/solid/acp#accessControl\"",
+                    "WAC-Allow": "user=\"read\"",
+                ])
+            }
+            if url.hasSuffix("/private/linked-meta.ttl") {
+                return Self.response(
+                    request,
+                    status: 200,
+                    headers: ["Content-Type": "text/turtle", "ETag": #""meta-v1""#],
+                    body: "<#entry> <https://schema.org/name> \"People\" ."
+                )
+            }
+            if url.hasSuffix("people.ttl.acr") {
+                return Self.response(
+                    request,
+                    status: 200,
+                    headers: ["Content-Type": "text/turtle", "ETag": #""acr-v1""#],
+                    body: "<#acr> a <https://www.w3.org/ns/solid/acp#AccessControlResource> ."
+                )
+            }
+            return Self.response(request, status: 404)
+        }
+        let repository = FilesModelTestRepository(root: root)
+        let workflow = FilesWorkflowRecordingTransport()
+        let proposals = FilesProposalService(
+            repository: repository,
+            actorWebID: "https://id.example/alice#me",
+            workflowTransport: workflow
+        )
+        let service = FilesSidecarService(
+            repository: repository,
+            proposals: proposals,
+            client: AuthenticatedPodHTTPClient(
+                authProvider: FilesTestAuthProvider(),
+                podRootURL: root,
+                transport: transport
+            )
+        )
+
+        let snapshot = try await service.load(PodFileEntry(url: owner))
+        let staged = try await service.stageAccessRequest(
+            snapshot: snapshot,
+            draft: FilesAccessRequestDraft(
+                audience: .agent,
+                agentWebID: "https://id.example/bob#me",
+                role: .editor,
+                reason: "Collaborate"
+            )
+        )
+
+        XCTAssertEqual(snapshot.actualMeta.uri, "https://pod.example/alice/private/linked-meta.ttl")
+        XCTAssertEqual(snapshot.activeAccessSource?.provider, .acr)
+        XCTAssertEqual(snapshot.activeAccessSource?.inheritance, .inheritedOrCandidate)
+        XCTAssertEqual(snapshot.wacAllow, "user=\"read\"")
+        XCTAssertEqual(staged.provider, "acr")
+        XCTAssertEqual(staged.targetPolicyUri, snapshot.acr.uri)
+        let successfulResources = await workflow.successfulResourceURIs()
+        XCTAssertTrue(successfulResources.contains(staged.proposalResourceUri))
+    }
+
+    @MainActor
+    func testSourceImportHasNoCredentialsAndDeletesTemporaryDownload() async throws {
+        let root = try XCTUnwrap(URL(string: "https://pod.example/alice/"))
+        let sourceURL = try XCTUnwrap(URL(string: "https://public.example/article"))
+        let temporaryURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("linx-source-test-\(UUID().uuidString).html")
+        defer { try? FileManager.default.removeItem(at: temporaryURL) }
+        let html = "<html><head><title>Imported page</title><script>secret()</script></head><body><main>\(String(repeating: "A", count: 20_000))</main></body></html>"
+        try Data(html.utf8).write(to: temporaryURL, options: .atomic)
+        let sourceRequests = FilesRequestLog()
+        let sourceTransport = FilesUnauthenticatedSourceTransport { request in
+            await sourceRequests.record(request)
+            return (
+                temporaryURL,
+                HTTPURLResponse(
+                    url: sourceURL,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: ["Content-Type": "text/html; charset=utf-8"]
+                )!
+            )
+        }
+        let repository = FilesModelTestRepository(root: root)
+        let workflow = FilesWorkflowRecordingTransport(sourceCardRace: true)
+        let proposals = FilesProposalService(
+            repository: repository,
+            actorWebID: "https://id.example/alice#me",
+            workflowTransport: workflow
+        )
+        let service = FilesSourceImportService(
+            repository: repository,
+            proposals: proposals,
+            workflowTransport: workflow,
+            sourceTransport: sourceTransport
+        )
+
+        let result = try await service.importSource(
+            sourceURI: sourceURL.absoluteString,
+            title: "Imported page",
+            sourceKind: .url,
+            into: root.appendingPathComponent("private/sources", isDirectory: true)
+        )
+
+        let recordedSourceRequests = await sourceRequests.requests
+        let request = try XCTUnwrap(recordedSourceRequests.first)
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+        XCTAssertEqual(result.plan.sourceProposal.proposedContent?.count, FilesSourceIngest.maxImportedCharacters)
+        XCTAssertFalse(result.plan.sourceProposal.proposedContent?.contains("<script>") ?? true)
+        XCTAssertFalse(result.plan.writesCanonicalContent)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temporaryURL.path))
+    }
+
+    @MainActor
+    func testApprovalInvalidationOnlyNotifiesActiveLeases() async {
+        let root = URL(string: "https://pod.example/alice/")!
+        let service = FilesApprovalSubscriptionService(
+            podRootURL: root,
+            authController: AuthSessionController()
+        )
+        let notified = expectation(description: "active lease invalidated")
+        let lease = service.acquire { notified.fulfill() }
+
+        service.invalidateNow()
+        await fulfillment(of: [notified], timeout: 1)
+        service.release(lease)
+
+        let released = expectation(description: "released lease stays quiet")
+        released.isInverted = true
+        let secondLease = service.acquire { released.fulfill() }
+        service.release(secondLease)
+        service.invalidateNow()
+        await fulfillment(of: [released], timeout: 0.1)
+    }
+
+    private nonisolated static func response(
+        _ request: URLRequest,
+        status: Int,
+        headers: [String: String] = [:],
+        body: String = ""
+    ) -> (Data, URLResponse) {
+        (
+            Data(body.utf8),
+            HTTPURLResponse(
+                url: request.url!,
+                statusCode: status,
+                httpVersion: nil,
+                headerFields: headers
+            )!
+        )
     }
 }
 
@@ -857,10 +1451,10 @@ final class PodFileRepositoryTests: XCTestCase {
         let source = root.appendingPathComponent("report.txt")
         let destinationContainer = root.appendingPathComponent("Archive", isDirectory: true)
         let script = FilesScriptedHTTP([
-            .init(status: 404),
             .init(status: 405),
             .init(status: 200, headers: ["Content-Type": "text/plain", "ETag": #""source""#], body: Data("hello".utf8)),
             .init(status: 201, headers: ["ETag": #""destination""#]),
+            .init(status: 404),
         ])
         let repository = makeRepository(root: root, script: script)
 
@@ -868,11 +1462,12 @@ final class PodFileRepositoryTests: XCTestCase {
 
         XCTAssertEqual(copied.url.absoluteString, "https://pod.example/alice/Archive/report.txt")
         let requests = await script.requests
-        XCTAssertEqual(requests.map(\.httpMethod), ["HEAD", "COPY", "GET", "PUT"])
-        XCTAssertEqual(requests[1].value(forHTTPHeaderField: "Destination"), copied.url.absoluteString)
-        XCTAssertEqual(requests[1].value(forHTTPHeaderField: "Overwrite"), "F")
-        XCTAssertEqual(requests[3].value(forHTTPHeaderField: "If-None-Match"), "*")
-        XCTAssertEqual(requests[3].httpBody, Data("hello".utf8))
+        XCTAssertEqual(requests.map(\.httpMethod), ["COPY", "GET", "PUT", "GET"])
+        XCTAssertEqual(requests[0].value(forHTTPHeaderField: "Destination"), copied.url.absoluteString)
+        XCTAssertEqual(requests[0].value(forHTTPHeaderField: "Overwrite"), "F")
+        XCTAssertEqual(requests[2].value(forHTTPHeaderField: "If-None-Match"), "*")
+        let uploads = await script.uploads
+        XCTAssertEqual(uploads.first?.data, Data("hello".utf8))
     }
 
     @MainActor
@@ -881,7 +1476,6 @@ final class PodFileRepositoryTests: XCTestCase {
         let source = root.appendingPathComponent("report.txt")
         let destinationContainer = root.appendingPathComponent("Archive", isDirectory: true)
         let script = FilesScriptedHTTP([
-            .init(status: 404),
             .init(status: 501),
             .init(status: 200, headers: ["Content-Type": "text/plain", "ETag": #""source""#], body: Data("hello".utf8)),
             .init(status: 201, headers: ["ETag": #""destination""#]),
@@ -895,36 +1489,39 @@ final class PodFileRepositoryTests: XCTestCase {
         }
 
         let requests = await script.requests
-        XCTAssertEqual(requests.map(\.httpMethod), ["HEAD", "MOVE", "GET", "PUT", "DELETE", "DELETE"])
-        XCTAssertEqual(requests[4].url, source)
-        XCTAssertEqual(requests[4].value(forHTTPHeaderField: "If-Match"), #""source""#)
-        XCTAssertEqual(requests[5].url?.absoluteString, "https://pod.example/alice/Archive/report.txt")
-        XCTAssertEqual(requests[5].value(forHTTPHeaderField: "If-Match"), #""destination""#)
+        XCTAssertEqual(requests.map(\.httpMethod), ["MOVE", "GET", "PUT", "DELETE", "DELETE"])
+        XCTAssertEqual(requests[3].url, source)
+        XCTAssertEqual(requests[3].value(forHTTPHeaderField: "If-Match"), #""source""#)
+        XCTAssertEqual(requests[4].url?.absoluteString, "https://pod.example/alice/Archive/report.txt")
+        XCTAssertEqual(requests[4].value(forHTTPHeaderField: "If-Match"), #""destination""#)
     }
 
     @MainActor
-    func testCopyPreservesMetaCompanionBeforeMainResource() async throws {
+    func testCopyRewritesMetaCompanionAfterMainResource() async throws {
         let root = try XCTUnwrap(URL(string: "https://pod.example/alice/"))
         let source = root.appendingPathComponent("report.txt")
         let destinationContainer = root.appendingPathComponent("Archive", isDirectory: true)
+        let metadata = Data("""
+        @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+        <https://pod.example/alice/report.txt> rdfs:label "Report" .
+        """.utf8)
         let script = FilesScriptedHTTP([
-            .init(status: 200),
             .init(status: 201),
-            .init(status: 201),
+            .init(status: 200, headers: ["Content-Type": "text/turtle"], body: metadata),
+            .init(status: 204),
         ])
         let repository = makeRepository(root: root, script: script)
 
         _ = try await repository.copy(source, to: destinationContainer, named: "renamed.txt")
 
         let requests = await script.requests
-        XCTAssertEqual(requests.map(\.httpMethod), ["HEAD", "COPY", "COPY"])
-        XCTAssertEqual(requests[0].url?.absoluteString, "https://pod.example/alice/report.txt.meta")
+        XCTAssertEqual(requests.map(\.httpMethod), ["COPY", "GET", "PATCH"])
+        XCTAssertEqual(requests[0].url, source)
         XCTAssertEqual(requests[1].url?.absoluteString, "https://pod.example/alice/report.txt.meta")
-        XCTAssertEqual(
-            requests[1].value(forHTTPHeaderField: "Destination"),
-            "https://pod.example/alice/Archive/renamed.txt.meta"
-        )
-        XCTAssertEqual(requests[2].url, source)
+        XCTAssertEqual(requests[2].url?.absoluteString, "https://pod.example/alice/Archive/renamed.txt.meta")
+        let patch = String(decoding: try XCTUnwrap(requests[2].httpBody), as: UTF8.self)
+        XCTAssertTrue(patch.contains("<https://pod.example/alice/Archive/renamed.txt>"))
+        XCTAssertFalse(patch.contains("<https://pod.example/alice/report.txt>"))
     }
 
     @MainActor
@@ -979,14 +1576,17 @@ final class PodFileRepositoryTests: XCTestCase {
     func testCopyLetsProviderMaintainReadOnlyMetaAuxiliary() async throws {
         let root = try XCTUnwrap(URL(string: "https://pod.example/alice/"))
         let source = root.appendingPathComponent("report.txt")
+        let metadata = Data("""
+        @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+        <https://pod.example/alice/report.txt> rdfs:label "Report" .
+        """.utf8)
         let script = FilesScriptedHTTP([
-            .init(status: 200),
-            .init(status: 405),
-            .init(status: 200, headers: ["Content-Type": "text/turtle"], body: Data("metadata".utf8)),
-            .init(status: 405),
-            .init(status: 405),
-            .init(status: 200, headers: ["Content-Type": "text/plain"], body: Data("report".utf8)),
             .init(status: 201),
+            .init(status: 200, headers: ["Content-Type": "text/turtle"], body: metadata),
+            .init(
+                status: 409,
+                body: Data(#"{"name":"ConflictHttpError","message":"Not allowed to delete metadata resources directly."}"#.utf8)
+            ),
         ])
         let repository = makeRepository(root: root, script: script)
 
@@ -994,7 +1594,8 @@ final class PodFileRepositoryTests: XCTestCase {
 
         XCTAssertEqual(copied.url.absoluteString, "https://pod.example/alice/copy.txt")
         let requests = await script.requests
-        XCTAssertEqual(requests.map(\.httpMethod), ["HEAD", "COPY", "GET", "PUT", "COPY", "GET", "PUT"])
+        XCTAssertEqual(requests.map(\.httpMethod), ["COPY", "GET", "PATCH"])
+        XCTAssertEqual(requests[2].url?.absoluteString, "https://pod.example/alice/copy.txt.meta")
     }
 
     @MainActor
@@ -1321,6 +1922,55 @@ private actor FilesScriptedHTTP {
     }
 }
 
+private actor FilesWorkflowRecordingTransport: FilesWorkflowTransport {
+    private let failingWriteNumber: Int?
+    private let sourceCardRace: Bool
+    private var writes: [FilesWorkflowWriteInput] = []
+    private var resources: [String: FilesWorkflowWriteInput] = [:]
+
+    init(failingWriteNumber: Int? = nil, sourceCardRace: Bool = false) {
+        self.failingWriteNumber = failingWriteNumber
+        self.sourceCardRace = sourceCardRace
+    }
+
+    func readResource(_ uri: String) async throws -> FilesWorkflowReadResult {
+        guard let value = resources[uri] else {
+            return FilesWorkflowReadResult(status: 404, content: "", contentType: nil, etag: nil)
+        }
+        return FilesWorkflowReadResult(
+            status: 200,
+            content: value.content,
+            contentType: value.contentType,
+            etag: #""workflow-v1""#
+        )
+    }
+
+    func writeResource(_ input: FilesWorkflowWriteInput) async throws -> FilesWorkflowWriteResult {
+        writes.append(input)
+        if writes.count == failingWriteNumber {
+            return FilesWorkflowWriteResult(status: 500, content: "injected failure", etag: nil)
+        }
+        if sourceCardRace, input.uri.hasSuffix(".card.ttl") {
+            resources[input.uri] = FilesWorkflowWriteInput(
+                uri: input.uri,
+                method: input.method,
+                content: "# normalized by Pod\n\(input.content)",
+                contentType: input.contentType,
+                ifMatch: input.ifMatch,
+                ifNoneMatch: input.ifNoneMatch
+            )
+            return FilesWorkflowWriteResult(status: 412, content: "", etag: #""workflow-v1""#)
+        }
+        resources[input.uri] = input
+        return FilesWorkflowWriteResult(status: 201, content: "", etag: #""workflow-v1""#)
+    }
+
+    func ensureParentContainers(of uri: String) async throws {}
+
+    func allWrites() -> [FilesWorkflowWriteInput] { writes }
+    func successfulResourceURIs() -> Set<String> { Set(resources.keys) }
+}
+
 @MainActor
 private final class FilesModelTestRepository: PodFileRepositoryProviding {
     let podRootURL: URL
@@ -1336,6 +1986,7 @@ private final class FilesModelTestRepository: PodFileRepositoryProviding {
     private(set) var metadataCalls: [URL] = []
     private(set) var pendingMetadataURLs: Set<URL> = []
     private(set) var maxConcurrentMetadataRequests = 0
+    var textResults: [URL: Result<PodTextDocument, PodFileError>] = [:]
 
     private var listContinuations: [URL: CheckedContinuation<[PodFileEntry], Error>] = [:]
     private var metadataContinuations: [URL: CheckedContinuation<PodFileMetadata, Error>] = [:]
@@ -1393,7 +2044,7 @@ private final class FilesModelTestRepository: PodFileRepositoryProviding {
     }
 
     func readText(_ url: URL) async throws -> PodTextDocument {
-        throw PodFileError.unsupportedOperation
+        try (textResults[url] ?? .failure(.unsupportedOperation)).get()
     }
 
     func download(_ url: URL) async throws -> URL {

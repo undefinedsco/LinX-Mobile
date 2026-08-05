@@ -95,7 +95,15 @@ final class ChatExperienceModel: ObservableObject {
         self.authController = authController
         self.localCache = localCache
         let podClient = PodSPARQLClient(authController: authController)
-        self.repository = PodChatRepository(client: podClient)
+        self.repository = PodChatRepository(
+            client: podClient,
+            podRootProvider: {
+                guard let root = authController.session?.selectedPodRootURL else {
+                    throw LinxAppError.notAuthenticated
+                }
+                return root
+            }
+        )
         self.modelCatalogClient = LinxModelCatalogClient(authController: authController)
         self.runtimeService = LinxOpenAIChatService(authController: authController)
     }

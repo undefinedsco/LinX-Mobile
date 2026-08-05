@@ -1,7 +1,34 @@
 import QuickLook
 import SwiftUI
+import UndefinedsModels
 
 struct FilesResourceDetail: View {
+    @ObservedObject var viewModel: FilesExperienceModel
+    let source: URL
+
+    var body: some View {
+        Group {
+            if let entry = viewModel.entry(for: source),
+               entry.openMode == .structuredDataTable || entry.openMode == .lockedVocabTable {
+                FilesStructuredResourceView(viewModel: viewModel, entry: entry)
+            } else {
+                FilesOrdinaryResourceDetail(viewModel: viewModel, source: source)
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    viewModel.presentedSheet = .sidecars(source: source)
+                } label: {
+                    Image(systemName: "sidebar.right")
+                }
+                .accessibilityLabel("Inspect metadata and access")
+            }
+        }
+    }
+}
+
+private struct FilesOrdinaryResourceDetail: View {
     @ObservedObject var viewModel: FilesExperienceModel
     let source: URL
 

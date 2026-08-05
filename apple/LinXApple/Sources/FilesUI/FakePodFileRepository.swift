@@ -1,5 +1,20 @@
 #if DEBUG
 import Foundation
+import UndefinedsModels
+
+@MainActor
+final class FakeFilesStructuredProposalProvider: FilesStructuredProposalProviding {
+    private var proposals: [FilesProposal] = []
+
+    func stage(_ proposal: FilesProposal) async throws -> FilesProposal {
+        proposals.append(proposal)
+        return proposal
+    }
+
+    func list() async throws -> [FilesProposal] {
+        proposals
+    }
+}
 
 @MainActor
 final class FakePodFileRepository: PodFileRepositoryProviding {

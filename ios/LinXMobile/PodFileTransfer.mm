@@ -3,6 +3,7 @@
 #import "PodFileTransferSecurity.h"
 
 #import <React/RCTBridgeModule.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static NSString *const PodFileTransferCacheDirectory =
     @"linx-pod-file-transfers";
@@ -13,6 +14,38 @@ static NSString *const PodFileTransferErrorCancelled = @"E_CANCELLED";
 static NSString *const PodFileTransferErrorTimeout = @"E_TIMEOUT";
 static NSString *const PodFileTransferErrorNetwork = @"E_NETWORK";
 static NSString *const PodFileTransferErrorFile = @"E_FILE";
+
+static NSString *PodFileTransferFNVHash(NSURL *fileURL, NSError **error)
+{
+  NSInputStream *stream = [NSInputStream inputStreamWithURL:fileURL];
+  [stream open];
+  uint32_t hash = 2166136261u;
+  uint8_t buffer[64 * 1024];
+  while (YES) {
+    NSInteger count = [stream read:buffer maxLength:sizeof(buffer)];
+    if (count < 0) {
+      if (error) *error = stream.streamError;
+      [stream close];
+      return nil;
+    }
+    if (count == 0) break;
+    for (NSInteger index = 0; index < count; index++) {
+      hash ^= buffer[index];
+      hash *= 16777619u;
+    }
+  }
+  [stream close];
+  static const char digits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+  char encoded[16] = {0};
+  NSInteger cursor = 15;
+  do {
+    encoded[--cursor] = digits[hash % 36];
+    hash /= 36;
+  } while (hash > 0 && cursor > 0);
+  NSString *value = [NSString stringWithUTF8String:&encoded[cursor]];
+  while (value.length < 7) value = [@"0" stringByAppendingString:value];
+  return [@"fnv1a-" stringByAppendingString:value];
+}
 
 @interface PodFileTransferContext : NSObject
 @property(nonatomic, copy) NSString *requestId;
@@ -274,6 +307,64 @@ RCT_EXPORT_MODULE(PodFileTransfer)
   }
 }
 
+- (void)inspectTemporaryFile:(NSString *)localUri
+                maxTextBytes:(double)maxTextBytes
+                     resolve:(RCTPromiseResolveBlock)resolve
+                      reject:(RCTPromiseRejectBlock)reject
+{
+  if (!isfinite(maxTextBytes) || maxTextBytes < 0 ||
+      maxTextBytes > 10 * 1024 * 1024) {
+    reject(PodFileTransferErrorValidation,
+           @"Temporary file text limit is invalid.",
+           nil);
+    return;
+  }
+  NSError *error = nil;
+  NSURL *fileURL = [self managedFileURLFromString:localUri error:&error];
+  NSNumber *isRegularFile = nil;
+  NSNumber *fileSize = nil;
+  if (!fileURL ||
+      ![fileURL getResourceValue:&isRegularFile
+                          forKey:NSURLIsRegularFileKey
+                           error:&error] ||
+      !isRegularFile.boolValue ||
+      ![fileURL getResourceValue:&fileSize
+                          forKey:NSURLFileSizeKey
+                           error:&error]) {
+    reject(PodFileTransferErrorFile,
+           @"Temporary source file is unavailable.",
+           error);
+    return;
+  }
+  NSString *sourceHash = PodFileTransferFNVHash(fileURL, &error);
+  if (!sourceHash) {
+    reject(PodFileTransferErrorFile,
+           @"Unable to hash the temporary source file.",
+           error);
+    return;
+  }
+  NSMutableDictionary *result = [@{
+    @"sourceHash" : sourceHash,
+    @"byteCount" : fileSize,
+  } mutableCopy];
+  if (maxTextBytes > 0 && fileSize.doubleValue <= maxTextBytes) {
+    NSData *data = [NSData dataWithContentsOfURL:fileURL
+                                        options:NSDataReadingMappedIfSafe
+                                          error:&error];
+    NSString *text = data
+        ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]
+        : nil;
+    if (!data || !text) {
+      reject(PodFileTransferErrorFile,
+             @"Temporary source text is not valid UTF-8.",
+             error);
+      return;
+    }
+    result[@"text"] = text;
+  }
+  resolve(result);
+}
+
 - (void)clearTemporaryFiles:(RCTPromiseResolveBlock)resolve
                      reject:(RCTPromiseRejectBlock)reject
 {
@@ -316,6 +407,99 @@ RCT_EXPORT_MODULE(PodFileTransfer)
     }
   }
   resolve(@(removed));
+}
+
+- (void)enumerateDirectory:(NSString *)directoryUri
+                   resolve:(RCTPromiseResolveBlock)resolve
+                    reject:(RCTPromiseRejectBlock)reject
+{
+  NSURL *directoryURL = [NSURL URLWithString:directoryUri];
+  NSURLComponents *components = directoryURL
+      ? [NSURLComponents componentsWithURL:directoryURL resolvingAgainstBaseURL:NO]
+      : nil;
+  if (!directoryURL.isFileURL || components.host.length > 0 ||
+      components.query != nil || components.fragment != nil) {
+    reject(PodFileTransferErrorValidation,
+           @"Directory import requires a local file directory URL.",
+           nil);
+    return;
+  }
+
+  NSError *error = nil;
+  NSNumber *isDirectory = nil;
+  if (![directoryURL getResourceValue:&isDirectory
+                                forKey:NSURLIsDirectoryKey
+                                 error:&error] ||
+      !isDirectory.boolValue) {
+    reject(PodFileTransferErrorFile,
+           @"The selected directory is unavailable.",
+           error);
+    return;
+  }
+
+  BOOL accessed = [directoryURL startAccessingSecurityScopedResource];
+  NSArray<NSURLResourceKey> *keys = @[
+    NSURLIsDirectoryKey,
+    NSURLIsRegularFileKey,
+    NSURLIsSymbolicLinkKey,
+    NSURLFileSizeKey,
+    NSURLContentTypeKey,
+  ];
+  __block NSError *enumerationFailure = nil;
+  NSDirectoryEnumerator<NSURL *> *enumerator =
+      [NSFileManager.defaultManager
+          enumeratorAtURL:directoryURL
+          includingPropertiesForKeys:keys
+          options:(NSDirectoryEnumerationSkipsHiddenFiles |
+                   NSDirectoryEnumerationSkipsPackageDescendants)
+          errorHandler:^BOOL(NSURL *url, NSError *enumerationError) {
+            enumerationFailure = enumerationError;
+            return NO;
+          }];
+  NSMutableArray<NSDictionary *> *entries = [NSMutableArray array];
+  NSString *rootPath = directoryURL.path;
+  NSString *rootName = directoryURL.lastPathComponent.length > 0
+      ? directoryURL.lastPathComponent
+      : @"Imported Folder";
+  for (NSURL *url in enumerator) {
+    NSDictionary<NSURLResourceKey, id> *values =
+        [url resourceValuesForKeys:keys error:&error];
+    if (!values) break;
+    if ([values[NSURLIsSymbolicLinkKey] boolValue]) {
+      [enumerator skipDescendants];
+      continue;
+    }
+    if (![values[NSURLIsRegularFileKey] boolValue]) continue;
+    NSString *relative = [url.path substringFromIndex:rootPath.length];
+    while ([relative hasPrefix:@"/"]) relative = [relative substringFromIndex:1];
+    if (relative.length == 0) continue;
+    NSString *relativePath = [NSString stringWithFormat:@"%@/%@", rootName, relative];
+    NSMutableDictionary *entry = [@{
+      @"localUri" : url.absoluteString,
+      @"relativePath" : relativePath,
+      @"name" : url.lastPathComponent,
+    } mutableCopy];
+    NSNumber *size = values[NSURLFileSizeKey];
+    if (size) entry[@"byteCount"] = size;
+    UTType *contentType = values[NSURLContentTypeKey];
+    if (contentType.preferredMIMEType) entry[@"mimeType"] = contentType.preferredMIMEType;
+    [entries addObject:entry];
+    if (entries.count > 10000) {
+      error = [NSError errorWithDomain:PodFileTransferErrorFile
+                                  code:1
+                              userInfo:@{NSLocalizedDescriptionKey : @"The selected directory contains more than 10,000 files."}];
+      break;
+    }
+  }
+  if (!error) error = enumerationFailure;
+  if (accessed) [directoryURL stopAccessingSecurityScopedResource];
+  if (error) {
+    reject(PodFileTransferErrorFile,
+           @"Unable to enumerate the selected directory.",
+           error);
+    return;
+  }
+  resolve(entries);
 }
 
 - (void)invalidate

@@ -1,4 +1,5 @@
 import Foundation
+import UndefinedsModels
 
 enum PodFileError: LocalizedError, Equatable, Sendable {
     case unauthorized
@@ -91,6 +92,8 @@ struct PodFileEntry: Identifiable, Equatable, Sendable {
     let url: URL
     let name: String
     let kind: Kind
+    let podRootURL: URL?
+    var tags: [String]
     var metadata: PodFileMetadata?
     var metadataWarning: PodFileError?
 
@@ -99,17 +102,39 @@ struct PodFileEntry: Identifiable, Equatable, Sendable {
     var contentKind: PodFileContentKind {
         PodFileContentKind.classify(url: url, mimeType: metadata?.mimeType, isContainer: isContainer)
     }
+    var semanticKind: FileEntrySemanticKind {
+        guard let podRootURL else {
+            return isContainer ? .container : contentKind == .rdf ? .structuredData : .file
+        }
+        return FilesContractURI.classifySemanticKind(
+            uri: url.absoluteString,
+            kind: isContainer ? .container : .resource,
+            podRootURI: podRootURL.absoluteString,
+            mimeType: metadata?.mimeType
+        )
+    }
+    var openMode: FilesOpenMode {
+        FilesContractURI.openMode(
+            kind: isContainer ? .container : .resource,
+            semanticKind: semanticKind,
+            mimeType: metadata?.mimeType
+        )
+    }
 
     init(
         url: URL,
         name: String? = nil,
         kind: Kind? = nil,
+        podRootURL: URL? = nil,
+        tags: [String] = [],
         metadata: PodFileMetadata? = nil,
         metadataWarning: PodFileError? = nil
     ) {
         self.url = url
         self.name = name ?? PodFileURL.displayName(for: url)
         self.kind = kind ?? (PodFileURL.isContainer(url) ? .container : .resource)
+        self.podRootURL = podRootURL
+        self.tags = tags
         self.metadata = metadata
         self.metadataWarning = metadataWarning
     }

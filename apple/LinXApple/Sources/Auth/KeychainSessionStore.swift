@@ -1,9 +1,30 @@
 import Foundation
 import Security
+import UndefinedsModels
 
 struct StoredAuthSessionMetadata: Codable, Equatable, Sendable {
     let webID: String
     let clientID: String
+    let issuer: String?
+    let storageCandidates: [String]?
+    let selectedPodRootURI: String?
+    let storageBindingSource: FilesStorageBindingSource?
+
+    init(
+        webID: String,
+        clientID: String,
+        issuer: String? = nil,
+        storageCandidates: [String]? = nil,
+        selectedPodRootURI: String? = nil,
+        storageBindingSource: FilesStorageBindingSource? = nil
+    ) {
+        self.webID = webID
+        self.clientID = clientID
+        self.issuer = issuer
+        self.storageCandidates = storageCandidates
+        self.selectedPodRootURI = selectedPodRootURI
+        self.storageBindingSource = storageBindingSource
+    }
 }
 
 final class KeychainSessionStore {

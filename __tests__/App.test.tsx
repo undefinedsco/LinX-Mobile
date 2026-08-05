@@ -54,6 +54,7 @@ const mockedUseLinxApp = useLinxApp as jest.MockedFunction<
 function makeAppState(
   overrides: Partial<LinxChatAppState> = {},
 ): LinxChatAppState {
+  const { storageCandidates = [], ...rest } = overrides;
   return {
     phase: 'unauthenticated',
     session: null,
@@ -65,7 +66,9 @@ function makeAppState(
     isLoadingMessages: false,
     isUsingCachedFallback: false,
     canLoadMoreMessages: false,
+    storageCandidates,
     login: jest.fn().mockResolvedValue(undefined),
+    selectStorage: jest.fn().mockResolvedValue(undefined),
     logout: jest.fn().mockResolvedValue(undefined),
     retry: jest.fn().mockResolvedValue(undefined),
     newChat: jest.fn().mockResolvedValue(undefined),
@@ -74,13 +77,27 @@ function makeAppState(
     loadMoreMessages: jest.fn().mockResolvedValue(undefined),
     cancelSend: jest.fn(),
     clearError: jest.fn(),
-    ...overrides,
+    ...rest,
   };
 }
 
 function makeFilesState(
   overrides: Partial<FilesExperienceState> = {},
 ): FilesExperienceState {
+  const {
+    primaryScope = 'all',
+    locationScope = { kind: 'all' },
+    entryScope = { kind: 'all' },
+    setPrimaryScope = jest.fn(),
+    favorites = [],
+    favoriteUrls = new Set<string>(),
+    toggleFavorite = jest.fn().mockResolvedValue(undefined),
+    restoredSceneTarget = null,
+    workspaceContainerUri = null,
+    setSceneResourceUrl = jest.fn(),
+    consumeRestoredSceneTarget = jest.fn(),
+    ...rest
+  } = overrides;
   return {
     podRoot: 'https://alice.example/',
     currentContainerUrl: 'https://alice.example/',
@@ -96,6 +113,17 @@ function makeFilesState(
     isSelectionMode: false,
     activeOperation: null,
     uploadProgress: null,
+    primaryScope,
+    locationScope,
+    entryScope,
+    setPrimaryScope,
+    favorites,
+    favoriteUrls,
+    toggleFavorite,
+    restoredSceneTarget,
+    workspaceContainerUri,
+    setSceneResourceUrl,
+    consumeRestoredSceneTarget,
     setSearchText: jest.fn(),
     setSort: jest.fn(),
     refresh: jest.fn().mockResolvedValue(undefined),
@@ -120,7 +148,7 @@ function makeFilesState(
     saveText: jest.fn(),
     downloadToCache: jest.fn(),
     listFolders: jest.fn().mockResolvedValue([]),
-    ...overrides,
+    ...rest,
   };
 }
 
@@ -131,6 +159,7 @@ function makeLinxApp(
     chat: makeAppState(overrides),
     files: makeFilesState(),
     podRoot: overrides.session ? 'https://alice.example/' : null,
+    filesWorkflows: null,
     removeTemporaryFile: jest.fn().mockResolvedValue(undefined),
   };
 }

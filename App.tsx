@@ -10,18 +10,22 @@ import {
   SafeAreaProvider,
   SafeAreaView,
 } from 'react-native-safe-area-context';
+import {GestureHandlerRootView} from 'react-native-gesture-handler';
 import { AppNavigator, RestoringView } from './src/linx/app/AppNavigator';
 import { useLinxApp } from './src/linx/app';
 import { LoginView } from './src/linx/ui/LoginView';
+import { StorageSelectionView } from './src/linx/ui/StorageSelectionView';
 
 function App() {
   const isDarkMode = useColorScheme() === 'dark';
 
   return (
-    <SafeAreaProvider>
-      <StatusBar barStyle={isDarkMode ? 'light-content' : 'dark-content'} />
-      <AppContent />
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={styles.root}>
+      <SafeAreaProvider>
+        <StatusBar barStyle={isDarkMode ? 'light-content' : 'dark-content'} />
+        <AppContent />
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 
@@ -42,6 +46,20 @@ function AppContent() {
           onLogin={() => {
             chat.login().catch(() => undefined);
           }}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  if (chat.phase === 'selecting-storage') {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <StorageSelectionView
+          candidates={chat.storageCandidates}
+          errorMessage={chat.errorMessage}
+          onLogout={() => { chat.logout().catch(() => undefined); }}
+          onRetry={() => { chat.retry().catch(() => undefined); }}
+          onSelect={uri => { chat.selectStorage(uri).catch(() => undefined); }}
         />
       </SafeAreaView>
     );
@@ -70,6 +88,9 @@ function AppContent() {
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   safeArea: {
     flex: 1,
   },

@@ -1,6 +1,11 @@
 import type { PodFileError } from './errors';
+import type {
+  FileEntryKind,
+  FileEntrySemanticKind,
+  FilesOpenMode,
+} from '../contract';
 
-export type PodFileKind = 'container' | 'resource';
+export type PodFileKind = FileEntryKind;
 
 export interface PodFileMetadata {
   mimeType?: string;
@@ -14,6 +19,9 @@ export interface PodFileEntry {
   url: string;
   name: string;
   kind: PodFileKind;
+  semanticKind?: FileEntrySemanticKind;
+  openMode?: FilesOpenMode;
+  tags?: string[];
   metadata?: PodFileMetadata;
   metadataWarning?: PodFileError;
 }
@@ -30,6 +38,10 @@ export interface PodTextDocument {
 export interface UploadCandidate {
   localUri: string;
   name: string;
+  /** Path relative to the chosen directory root, including its root folder. */
+  relativePath?: string;
+  /** Security-scoped directory URI that must be released after the batch. */
+  accessScopeUri?: string;
   mimeType?: string;
   byteCount?: number;
 }

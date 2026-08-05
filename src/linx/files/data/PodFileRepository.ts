@@ -28,6 +28,11 @@ import type {
   TransferProgress,
   UploadCandidate,
 } from '../domain';
+import { classifyFileSemanticKind, resolveFilesOpenMode } from '../contract';
+import {
+  buildFilesMetaSidecarCopyPatch,
+  filesAppMetaResourceUri,
+} from '../contract';
 import type {
   FilePodResponse,
   FilePodTransport,
@@ -166,7 +171,7 @@ export class PodFileRepository implements PodFileRepositoryProviding {
         continue;
       }
       seen.add(value);
-      entries.push(entryForUrl(value));
+      entries.push(entryForUrl(value, undefined, this.podRootUrl));
     }
     return sortPodFileEntries(entries, DEFAULT_FILES_SORT);
   }
@@ -332,7 +337,7 @@ export class PodFileRepository implements PodFileRepositoryProviding {
       ...metadataFromResponse(response),
       mimeType: responseHeader(response, 'Content-Type') ?? input.mimeType,
       byteCount,
-    });
+    }, this.podRootUrl);
   }
 
   async createFolder(input: CreateFolderInput): Promise<PodFileEntry> {
@@ -371,7 +376,7 @@ export class PodFileRepository implements PodFileRepositoryProviding {
     if (!isDirectContainerChild(resolvedContainer, container)) {
       throw new PodFileError('outsidePod');
     }
-    return entryForUrl(resolvedContainer);
+    return entryForUrl(resolvedContainer, undefined, this.podRootUrl);
   }
 
   async saveText(input: SaveTextInput): Promise<PodTextDocument> {
@@ -432,6 +437,7 @@ export class PodFileRepository implements PodFileRepositoryProviding {
     const transferredByCandidate = input.candidates.map(() => 0);
     const candidateIndexByRequestId = new Map<string, number>();
     const activeRequestIds = new Set<string>();
+    const uploadContainerPromises = new Map<string, Promise<string>>();
     const progress: TransferProgress = {
       totalCount: input.candidates.length,
       completedCount: 0,
@@ -487,8 +493,14 @@ export class PodFileRepository implements PodFileRepositoryProviding {
         candidateIndexByRequestId.set(requestId, index);
         activeRequestIds.add(requestId);
         try {
-          await this.uploadOne(
+          const candidateContainer = await this.uploadContainerForCandidate(
             container,
+            candidate,
+            uploadContainerPromises,
+            input.signal,
+          );
+          await this.uploadOne(
+            candidateContainer,
             candidate,
             requestId,
             input.signal,
@@ -578,6 +590,12 @@ export class PodFileRepository implements PodFileRepositoryProviding {
       input.entry.metadata?.etag,
       false,
     );
+    await this.deleteUrl(
+      filesAppMetaResourceUri(input.entry.url),
+      input.signal,
+      undefined,
+      true,
+    );
   }
 
   private async transferEntry(
@@ -617,7 +635,31 @@ export class PodFileRepository implements PodFileRepositoryProviding {
       signal: input.signal,
     });
     if (isSuccess(response.status)) {
-      return entryForUrl(destination, input.entry.metadata);
+      let copiedMetaSidecar = false;
+      try {
+        copiedMetaSidecar = await this.copyMetaSidecar(
+          input.entry.url,
+          destination,
+          input.signal,
+        );
+        if (method === 'MOVE' && copiedMetaSidecar) {
+          await this.deleteUrl(
+            filesAppMetaResourceUri(input.entry.url),
+            input.signal,
+            undefined,
+            true,
+          );
+        }
+      } catch (error) {
+        await this.rollbackNativeTransfer(
+          method,
+          input.entry.url,
+          destination,
+          copiedMetaSidecar,
+        );
+        throw mapPodFileError(error);
+      }
+      return entryForUrl(destination, input.entry.metadata, this.podRootUrl);
     }
     if (!TRANSFER_FALLBACK_STATUSES.has(response.status)) {
       this.requireSuccess(response);
@@ -674,6 +716,18 @@ export class PodFileRepository implements PodFileRepositoryProviding {
       }
       destinationETag = responseHeader(uploaded, 'ETag');
 
+      let copiedMetaSidecar = false;
+      try {
+        copiedMetaSidecar = await this.copyMetaSidecar(
+          input.entry.url,
+          destination,
+          input.signal,
+        );
+      } catch (error) {
+        await this.cleanupTransferDestination(destination, true, destinationETag);
+        throw error;
+      }
+
       if (method === 'MOVE') {
         try {
           await this.deleteUrl(
@@ -683,13 +737,31 @@ export class PodFileRepository implements PodFileRepositoryProviding {
             false,
           );
         } catch (error) {
-          await this.deleteUrl(
+          await this.cleanupTransferDestination(
             destination,
-            undefined,
+            copiedMetaSidecar,
             destinationETag,
-            true,
-          ).catch(() => undefined);
+          );
           throw error;
+        }
+        if (copiedMetaSidecar) {
+          try {
+            await this.deleteUrl(
+              filesAppMetaResourceUri(input.entry.url),
+              input.signal,
+              undefined,
+              true,
+            );
+          } catch (error) {
+            await this.restoreFallbackMoveSource(
+              input.entry.url,
+              downloaded.localUri,
+              mimeType,
+              input.entry,
+            );
+            await this.cleanupTransferDestination(destination, true, destinationETag);
+            throw error;
+          }
         }
       }
 
@@ -697,7 +769,7 @@ export class PodFileRepository implements PodFileRepositoryProviding {
         ...input.entry.metadata,
         mimeType,
         etag: destinationETag,
-      });
+      }, this.podRootUrl);
     } catch (error) {
       throw mapPodFileError(error);
     } finally {
@@ -736,7 +808,172 @@ export class PodFileRepository implements PodFileRepositoryProviding {
       ...metadataFromResponse(response),
       mimeType,
       byteCount: candidate.byteCount,
+    }, this.podRootUrl);
+  }
+
+  private async uploadContainerForCandidate(
+    rootContainerUrl: string,
+    candidate: UploadCandidate,
+    cache: Map<string, Promise<string>>,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    if (!candidate.relativePath) return rootContainerUrl;
+    const segments = candidate.relativePath.split('/');
+    if (segments.length < 2 || segments.at(-1) !== candidate.name) {
+      throw new PodFileError('invalidName');
+    }
+    const folders = segments.slice(0, -1).map(validateFileName);
+    let current = rootContainerUrl;
+    for (const folder of folders) {
+      const destination = appendFileName(current, folder, true);
+      let promise = cache.get(destination);
+      if (!promise) {
+        const parent = current;
+        promise = this.ensureUploadContainer(parent, folder, destination, signal);
+        cache.set(destination, promise);
+      }
+      current = await promise;
+    }
+    return current;
+  }
+
+  private async ensureUploadContainer(
+    parentUrl: string,
+    name: string,
+    destinationUrl: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const existing = await this.send({ url: destinationUrl, method: 'HEAD', signal });
+    if (isSuccess(existing.status)) return destinationUrl;
+    if (existing.status !== 404 && existing.status !== 410) this.requireSuccess(existing);
+    try {
+      await this.createFolder({ containerUrl: parentUrl, name, signal });
+      return destinationUrl;
+    } catch (error) {
+      if (mapPodFileError(error).code !== 'conflict') throw error;
+      const raced = await this.send({ url: destinationUrl, method: 'HEAD', signal });
+      this.requireSuccess(raced);
+      return destinationUrl;
+    }
+  }
+
+  private async copyMetaSidecar(
+    sourceOwnerUrl: string,
+    destinationOwnerUrl: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const sourceMetaUrl = filesAppMetaResourceUri(sourceOwnerUrl);
+    const destinationMetaUrl = filesAppMetaResourceUri(destinationOwnerUrl);
+    const source = await this.send({
+      url: sourceMetaUrl,
+      method: 'GET',
+      headers: {
+        Accept: 'text/turtle, text/plain;q=0.9, application/ld+json;q=0.8, */*;q=0.1',
+      },
+      signal,
     });
+    if (source.status === 404 || source.status === 410) return false;
+    this.requireSuccess(source);
+    const sourceContent = source.bodyBytes
+      ? decodeUTF8(source.bodyBytes)
+      : source.body ?? '';
+    const patch = buildFilesMetaSidecarCopyPatch({
+      sourceMetaUri: sourceMetaUrl,
+      sourceOwnerUri: sourceOwnerUrl,
+      destinationMetaUri: destinationMetaUrl,
+      destinationOwnerUri: destinationOwnerUrl,
+      content: sourceContent,
+    });
+    if (!patch) return false;
+    const written = await this.send({
+      url: destinationMetaUrl,
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/sparql-update' },
+      body: patch,
+      signal,
+    });
+    this.requireSuccess(written);
+    return true;
+  }
+
+  private async rollbackNativeTransfer(
+    method: 'COPY' | 'MOVE',
+    sourceUrl: string,
+    destinationUrl: string,
+    copiedMetaSidecar: boolean,
+  ): Promise<void> {
+    await this.deleteUrl(
+      filesAppMetaResourceUri(destinationUrl),
+      undefined,
+      undefined,
+      true,
+    ).catch(() => undefined);
+    if (method === 'COPY') {
+      await this.deleteUrl(destinationUrl, undefined, undefined, true).catch(() => undefined);
+      return;
+    }
+    const restored = await this.send({
+      url: destinationUrl,
+      method: 'MOVE',
+      headers: { Destination: sourceUrl, Overwrite: 'F' },
+    }).catch(() => undefined);
+    if (!restored || !isSuccess(restored.status)) return;
+    if (copiedMetaSidecar) {
+      await this.deleteUrl(
+        filesAppMetaResourceUri(destinationUrl),
+        undefined,
+        undefined,
+        true,
+      ).catch(() => undefined);
+    }
+  }
+
+  private async cleanupTransferDestination(
+    destinationUrl: string,
+    copiedMetaSidecar: boolean,
+    destinationETag?: string,
+  ): Promise<void> {
+    if (copiedMetaSidecar) {
+      await this.deleteUrl(
+        filesAppMetaResourceUri(destinationUrl),
+        undefined,
+        undefined,
+        true,
+      ).catch(() => undefined);
+    }
+    await this.deleteUrl(
+      destinationUrl,
+      undefined,
+      destinationETag,
+      true,
+    ).catch(() => undefined);
+  }
+
+  private async restoreFallbackMoveSource(
+    sourceUrl: string,
+    localUri: string,
+    mimeType: string,
+    entry: PodFileEntry,
+  ): Promise<void> {
+    const restored = await this.transfer.upload({
+      requestId: this.requestIdFactory(),
+      podRootUrl: this.podRootUrl,
+      url: sourceUrl,
+      candidate: {
+        localUri,
+        name: entry.name,
+        mimeType,
+        byteCount: entry.metadata?.byteCount,
+      },
+      headers: {
+        'Content-Type': mimeType,
+        'If-None-Match': '*',
+      },
+    }).catch(() => undefined);
+    if (!restored || !isSuccess(restored.status)) {
+      // The original partial-failure error remains authoritative. The caller's
+      // retry UI exposes the unresolved state without claiming atomicity.
+    }
   }
 
   private async deleteUrl(
@@ -864,12 +1101,30 @@ interface SPARQLBinding {
   };
 }
 
-function entryForUrl(url: string, metadata?: PodFileMetadata): PodFileEntry {
+function entryForUrl(
+  url: string,
+  metadata: PodFileMetadata | undefined,
+  podRootUrl: string,
+): PodFileEntry {
+  const kind = isContainerUrl(url) ? 'container' : 'resource';
+  const semanticKind = classifyFileSemanticKind({
+    uri: url,
+    kind,
+    podRootUri: podRootUrl,
+    mimeType: metadata?.mimeType,
+  });
   return {
     id: url,
     url,
     name: fileNameFromUrl(url),
-    kind: isContainerUrl(url) ? 'container' : 'resource',
+    kind,
+    semanticKind,
+    openMode: resolveFilesOpenMode({
+      kind,
+      semanticKind,
+      mimeType: metadata?.mimeType,
+    }),
+    tags: [],
     metadata,
   };
 }

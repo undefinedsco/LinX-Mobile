@@ -142,6 +142,11 @@ struct AuthenticatedPodHTTPDownloadResponse: Sendable {
 final class AuthenticatedPodHTTPClient {
     typealias PodRootProvider = @MainActor () throws -> URL
 
+    private enum RequestScope: Equatable {
+        case podResource
+        case notificationService
+    }
+
     private let authProvider: PodSPARQLAuthProviding
     private let transport: PodHTTPTransport
     private let requestTimeout: TimeInterval
@@ -155,10 +160,10 @@ final class AuthenticatedPodHTTPClient {
         self.init(
             authProvider: authController,
             podRootProvider: {
-                guard let webID = authController.session?.webID else {
+                guard let podRootURL = authController.session?.selectedPodRootURL else {
                     throw LinxAppError.notAuthenticated
                 }
-                return try PodStoragePaths.podBaseURL(forWebID: webID)
+                return podRootURL
             },
             transport: transport,
             requestTimeout: requestTimeout
@@ -192,7 +197,25 @@ final class AuthenticatedPodHTTPClient {
     }
 
     func send(_ request: URLRequest, bodyFileURL: URL? = nil) async throws -> AuthenticatedPodHTTPResponse {
-        try await send(request, bodyFileURL: bodyFileURL, hasRetriedAuthorization: false)
+        try await send(
+            request,
+            bodyFileURL: bodyFileURL,
+            hasRetriedAuthorization: false,
+            scope: .podResource
+        )
+    }
+
+    /// Authorizes only the same-origin Solid Notifications endpoint. This is
+    /// intentionally narrower than a general same-origin escape from Pod scope.
+    func sendNotificationService(
+        _ request: URLRequest
+    ) async throws -> AuthenticatedPodHTTPResponse {
+        try await send(
+            request,
+            bodyFileURL: nil,
+            hasRetriedAuthorization: false,
+            scope: .notificationService
+        )
     }
 
     func download(_ request: URLRequest) async throws -> AuthenticatedPodHTTPDownloadResponse {
@@ -202,13 +225,15 @@ final class AuthenticatedPodHTTPClient {
     private func send(
         _ request: URLRequest,
         bodyFileURL: URL?,
-        hasRetriedAuthorization: Bool
+        hasRetriedAuthorization: Bool,
+        scope: RequestScope
     ) async throws -> AuthenticatedPodHTTPResponse {
         try Task.checkCancellation()
         guard let requestURL = request.url else { throw PodFileError.outsidePod }
         let authorizedRequest = try await authorizedRequest(
             from: request,
-            hasRetriedAuthorization: hasRetriedAuthorization
+            hasRetriedAuthorization: hasRetriedAuthorization,
+            scope: scope
         )
 
         let startedAt = Date()
@@ -235,7 +260,12 @@ final class AuthenticatedPodHTTPClient {
 
         if httpResponse.statusCode == 401 {
             if hasRetriedAuthorization == false {
-                return try await send(request, bodyFileURL: bodyFileURL, hasRetriedAuthorization: true)
+                return try await send(
+                    request,
+                    bodyFileURL: bodyFileURL,
+                    hasRetriedAuthorization: true,
+                    scope: scope
+                )
             }
 
             authProvider.expireSession(message: AppConstants.loginExpiredMessage)
@@ -257,7 +287,8 @@ final class AuthenticatedPodHTTPClient {
         try Task.checkCancellation()
         let authorizedRequest = try await authorizedRequest(
             from: request,
-            hasRetriedAuthorization: hasRetriedAuthorization
+            hasRetriedAuthorization: hasRetriedAuthorization,
+            scope: .podResource
         )
 
         let downloadedURL: URL
@@ -297,15 +328,22 @@ final class AuthenticatedPodHTTPClient {
 
     private func authorizedRequest(
         from request: URLRequest,
-        hasRetriedAuthorization: Bool
+        hasRetriedAuthorization: Bool,
+        scope: RequestScope
     ) async throws -> URLRequest {
         guard let requestURL = request.url else { throw PodFileError.outsidePod }
 
         // These checks intentionally happen before asking Auth for a credential. A bad
         // request or Destination can therefore never cause a token to be minted or attached.
         let podRootURL = try podRootProvider()
-        try PodURLScope.validate(requestURL, within: podRootURL)
+        switch scope {
+        case .podResource:
+            try PodURLScope.validate(requestURL, within: podRootURL)
+        case .notificationService:
+            try Self.validateNotificationServiceURL(requestURL, podRootURL: podRootURL)
+        }
         if let destinationValue = request.value(forHTTPHeaderField: "Destination") {
+            guard scope == .podResource else { throw PodFileError.outsidePod }
             guard let destinationURL = URL(string: destinationValue) else {
                 throw PodFileError.outsidePod
             }
@@ -323,6 +361,29 @@ final class AuthenticatedPodHTTPClient {
         authorizedRequest.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         authorizedRequest.setValue("Bearer \(credential.value)", forHTTPHeaderField: "Authorization")
         return authorizedRequest
+    }
+
+    private nonisolated static func validateNotificationServiceURL(
+        _ requestURL: URL,
+        podRootURL: URL
+    ) throws {
+        guard requestURL.user == nil,
+              requestURL.password == nil,
+              requestURL.fragment == nil,
+              requestURL.scheme?.caseInsensitiveCompare(podRootURL.scheme ?? "") == .orderedSame,
+              requestURL.host?.caseInsensitiveCompare(podRootURL.host ?? "") == .orderedSame,
+              normalizedPort(requestURL) == normalizedPort(podRootURL),
+              requestURL.path.hasPrefix("/.notifications/")
+        else { throw PodFileError.outsidePod }
+    }
+
+    private nonisolated static func normalizedPort(_ url: URL) -> Int? {
+        if let port = url.port { return port }
+        switch url.scheme?.lowercased() {
+        case "https", "wss": return 443
+        case "http", "ws": return 80
+        default: return nil
+        }
     }
 
     private nonisolated static func headers(from response: HTTPURLResponse) -> [String: String] {

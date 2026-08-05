@@ -14,6 +14,7 @@ import {
 import { filesCopy, type FilesCreateKind } from '../copy';
 import type { FilesSort } from '../domain/types';
 import { LinxPalette, linxColors } from '../../ui/LinxPalette';
+import type {FilesSourceIngestKind} from '../contract';
 
 interface SheetShellProps {
   children: React.ReactNode;
@@ -126,11 +127,15 @@ export function AddFilesSheet({
   onClose,
   onChoose,
   onUpload,
+  onUploadFolder,
+  onAddWeb,
 }: {
   visible: boolean;
   onClose(): void;
   onChoose(kind: FilesCreateKind): void;
   onUpload(): void;
+  onUploadFolder?(): void;
+  onAddWeb?(): void;
 }) {
   return (
     <SheetShell onClose={onClose} title={filesCopy.add} visible={visible}>
@@ -151,6 +156,107 @@ export function AddFilesSheet({
         onPress={() => onChoose('json')}
       />
       <ActionRow label={filesCopy.uploadFiles} onPress={onUpload} />
+      {onUploadFolder ? (
+        <ActionRow label={filesCopy.uploadFolder} onPress={onUploadFolder} />
+      ) : null}
+      {onAddWeb ? (
+        <ActionRow label="Add Web Source" detail="Approval required" onPress={onAddWeb} />
+      ) : null}
+    </SheetShell>
+  );
+}
+
+export function AddWebSourceSheet({
+  sourceUri,
+  title,
+  sourceKind,
+  busy,
+  error,
+  visible,
+  onChangeSourceUri,
+  onChangeTitle,
+  onChangeSourceKind,
+  onClose,
+  onSubmit,
+}: {
+  sourceUri: string;
+  title: string;
+  sourceKind: FilesSourceIngestKind;
+  busy: boolean;
+  error?: string;
+  visible: boolean;
+  onChangeSourceUri(value: string): void;
+  onChangeTitle(value: string): void;
+  onChangeSourceKind(value: FilesSourceIngestKind): void;
+  onClose(): void;
+  onSubmit(): void;
+}) {
+  const isDark = useColorScheme() === 'dark';
+  const colors = linxColors(isDark);
+  const valid = /^https?:\/\/[^\s]+$/i.test(sourceUri.trim()) && title.trim().length > 0;
+  const kinds: Array<{value: FilesSourceIngestKind; label: string}> = [
+    {value: 'url', label: 'Web'},
+    {value: 'pdf', label: 'PDF'},
+    {value: 'doc', label: 'Word'},
+    {value: 'ppt', label: 'PPT'},
+  ];
+  return (
+    <SheetShell onClose={busy ? () => undefined : onClose} title="Add Web Source" visible={visible}>
+      <View style={styles.form}>
+        <Text style={[styles.fieldLabel, {color: colors.secondaryText}]}>Source URL</Text>
+        <TextInput
+          accessibilityLabel="Source URL"
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={!busy}
+          keyboardType="url"
+          onChangeText={onChangeSourceUri}
+          placeholder="https://example.com/article"
+          placeholderTextColor={colors.secondaryText}
+          style={[styles.textInput, {backgroundColor: colors.input, borderColor: colors.border, color: colors.text}]}
+          value={sourceUri}
+        />
+        <Text style={[styles.fieldLabel, {color: colors.secondaryText}]}>Card title</Text>
+        <TextInput
+          accessibilityLabel="Card title"
+          editable={!busy}
+          onChangeText={onChangeTitle}
+          placeholder="Quarterly report"
+          placeholderTextColor={colors.secondaryText}
+          style={[styles.textInput, {backgroundColor: colors.input, borderColor: colors.border, color: colors.text}]}
+          value={title}
+        />
+        <View style={styles.kindRow}>
+          {kinds.map(kind => (
+            <Pressable
+              accessibilityRole="button"
+              key={kind.value}
+              onPress={() => onChangeSourceKind(kind.value)}
+              style={[
+                styles.kindButton,
+                {borderColor: colors.border},
+                sourceKind === kind.value ? {backgroundColor: LinxPalette.accent} : null,
+              ]}>
+              <Text style={[{color: colors.text}, sourceKind === kind.value && styles.selectedText]}>{kind.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={[styles.sourceHelp, {color: colors.secondaryText}]}>
+          {sourceKind === 'url'
+            ? 'Fetched without Pod credentials and converted to at most 12,000 Markdown characters.'
+            : sourceKind === 'pdf'
+              ? 'Uses a native extraction adapter when available; image-only PDFs are not OCRed.'
+              : 'Uses an extraction adapter when available, otherwise creates progressive Ingest ranges.'}
+        </Text>
+        {error ? <Text accessibilityRole="alert" style={{color: LinxPalette.warning}}>{error}</Text> : null}
+        <Pressable
+          accessibilityRole="button"
+          disabled={!valid || busy}
+          onPress={onSubmit}
+          style={[styles.submitButton, !valid || busy ? styles.submitButtonDisabled : null]}>
+          {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitButtonText}>Add for approval</Text>}
+        </Pressable>
+      </View>
     </SheetShell>
   );
 }
@@ -162,6 +268,7 @@ export function ItemActionsSheet({
   onRename,
   onCopy,
   onMove,
+  onInspect,
   onDelete,
 }: {
   itemName: string;
@@ -170,6 +277,7 @@ export function ItemActionsSheet({
   onRename(): void;
   onCopy(): void;
   onMove(): void;
+  onInspect?(): void;
   onDelete(): void;
 }) {
   return (
@@ -177,6 +285,9 @@ export function ItemActionsSheet({
       <ActionRow label={filesCopy.rename} onPress={onRename} />
       <ActionRow label={filesCopy.copy} onPress={onCopy} />
       <ActionRow label={filesCopy.move} onPress={onMove} />
+      {onInspect ? (
+        <ActionRow label="Metadata & Access" detail=".meta / ACL / ACR" onPress={onInspect} />
+      ) : null}
       <ActionRow destructive label={filesCopy.delete} onPress={onDelete} />
     </SheetShell>
   );
@@ -331,6 +442,20 @@ const styles = StyleSheet.create({
     minHeight: 52,
     paddingHorizontal: 16,
   },
+  kindRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  kindButton: {
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  sourceHelp: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
   sheetTitle: {
     flex: 1,
     fontSize: 17,
@@ -388,5 +513,8 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 15,
     fontWeight: '600',
+  },
+  selectedText: {
+    color: '#ffffff',
   },
 });
