@@ -1,0 +1,107 @@
+name: HarmonyOS NEXT Shell Verify & Package
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'harmonyos/**'
+      - 'scripts/config-model.mjs'
+      - 'scripts/sync-harmonyos.mjs'
+      - 'www/offline.html'
+      - 'assets/**'
+      - '.github/workflows/harmonyos-hap.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'harmonyos/**'
+      - 'scripts/config-model.mjs'
+      - 'scripts/sync-harmonyos.mjs'
+      - 'www/offline.html'
+      - 'assets/**'
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'Hosted LinX Web URL (default: https://linx.undefineds.cn)'
+        required: false
+        default: 'https://linx.undefineds.cn'
+      version_name:
+        description: 'HarmonyOS versionName'
+        required: false
+        default: '0.1.0'
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  harmonyos_verify:
+    name: Verify & Package HarmonyOS NEXT ArkWeb Shell
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies & run unit tests
+        run: |
+          npm ci
+          npm test
+
+      - name: Sync HarmonyOS NEXT ArkWeb project
+        env:
+          LINX_MOBILE_SERVER_URL: ${{ inputs.server_url || 'https://linx.undefineds.cn' }}
+          HARMONYOS_VERSION_NAME: ${{ inputs.version_name || '0.1.0' }}
+          HARMONYOS_VERSION_CODE: ${{ 1000000 + github.run_number }}
+        run: npm run sync:harmonyos
+
+      - name: Validate HarmonyOS NEXT manifests, deep-link skills, and resources
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const app = JSON.parse(fs.readFileSync("harmonyos/AppScope/app.json5", "utf8"));
+            const mod = JSON.parse(fs.readFileSync("harmonyos/entry/src/main/module.json5", "utf8"));
+            const cfg = fs.readFileSync("harmonyos/entry/src/main/ets/config/LinxConfig.ets", "utf8");
+            if (app.app.bundleName !== "co.undefineds.linx") throw new Error("unexpected bundleName");
+            const perms = mod.module.requestPermissions.map((p) => p.name);
+            if (!perms.includes("ohos.permission.INTERNET")) throw new Error("missing INTERNET permission");
+            const skills = mod.module.abilities[0].skills;
+            const deepLinks = skills.flatMap((s) => s.uris || []);
+            if (!deepLinks.some((u) => u.scheme === "linx")) throw new Error("missing linx:// skill");
+            if (!deepLinks.some((u) => u.scheme === "https" && u.pathStartWith === "/device")) throw new Error("missing https /device skill");
+            if (!cfg.includes("LINX_SERVER_URL")) throw new Error("missing LINX_SERVER_URL");
+            if (!fs.existsSync("harmonyos/entry/src/main/resources/rawfile/offline.html")) throw new Error("missing rawfile/offline.html");
+            if (!fs.existsSync("harmonyos/AppScope/resources/base/media/app_icon.png")) throw new Error("missing app_icon.png");
+            console.log("HarmonyOS NEXT project validation passed:", {
+              bundleName: app.app.bundleName,
+              versionName: app.app.versionName,
+              versionCode: app.app.versionCode,
+              deepLinkCount: deepLinks.length,
+            });
+          '
+
+      - name: Package DevEco-ready HarmonyOS NEXT project archive
+        env:
+          LINX_MOBILE_SERVER_URL: ${{ inputs.server_url || 'https://linx.undefineds.cn' }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          tar -czf dist/LinX-harmonyos-next-project.tar.gz harmonyos
+          sha256sum dist/LinX-harmonyos-next-project.tar.gz > dist/LinX-harmonyos-next-project.tar.gz.sha256
+          {
+            echo "### LinX Mobile HarmonyOS NEXT (ArkWeb Shell)"
+            echo "- Target Web URL: \`${LINX_MOBILE_SERVER_URL}\`"
+            echo "- Bundle Name: \`co.undefineds.linx\`"
+            echo "- Archive SHA-256: \`$(cut -d' ' -f1 dist/LinX-harmonyos-next-project.tar.gz.sha256)\`"
+            echo "- Open \`harmonyos/\` in DevEco Studio 5.0+ (API 12+) to sign & run \`assembleHap\` on a HarmonyOS NEXT device."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linx-mobile-harmonyos-project
+          path: dist/LinX-harmonyos-next-project.tar.gz*
+          retention-days: 30

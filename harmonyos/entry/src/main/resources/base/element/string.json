@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "LinX Personal AI & Solid Pod Client"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "LinX Main Ability"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "LinX"
+    }
+  ]
+}

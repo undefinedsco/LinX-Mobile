@@ -2,6 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildCapacitorConfig, DEFAULT_HOSTED_URL, normalizeHostedUrl } from '../scripts/config-model.mjs'
 import { patchAndroidAppBuildGradle, patchAndroidManifestXml, patchIosInfoPlist } from '../scripts/sync-platform.mjs'
+import {
+  buildHarmonyAppJson5,
+  buildHarmonyConfigEts,
+  buildHarmonyModuleJson5,
+} from '../scripts/sync-harmonyos.mjs'
 
 test('defaults to hosted https://linx.undefineds.cn with OIDC allowNavigation and offline fallback', () => {
   const config = buildCapacitorConfig({})
@@ -58,7 +63,7 @@ test('patches AndroidManifest.xml with linx:// scheme and HTTPS /device App Link
   assert.ok(lanPatched.includes('android:usesCleartextTraffic="true"'))
 })
 
-test('patches iOS Info.plist with linx:// URL scheme idempotently', () => {
+test('patches iOS Info.plist with linx:// URL scheme, display name, and export compliance idempotently', () => {
   const sample = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
@@ -66,10 +71,37 @@ test('patches iOS Info.plist with linx:// URL scheme idempotently', () => {
 \t<string>LinX</string>
 </dict>
 </plist>`
-  const once = patchIosInfoPlist(sample)
+  const config = buildCapacitorConfig({ LINX_MOBILE_APP_ID: 'co.undefineds.linx.apple' })
+  const once = patchIosInfoPlist(sample, config)
   assert.ok(once.includes('<key>CFBundleURLTypes</key>'))
+  assert.ok(once.includes('<string>co.undefineds.linx.apple</string>'))
   assert.ok(once.includes('<string>linx</string>'))
-  assert.equal(patchIosInfoPlist(once), once)
+  assert.ok(once.includes('<key>ITSAppUsesNonExemptEncryption</key>'))
+  assert.ok(once.includes('<key>CFBundleDisplayName</key>'))
+  assert.equal(patchIosInfoPlist(once, config), once)
+})
+
+test('generates HarmonyOS NEXT ArkWeb config, app.json5, and module.json5 with deep-link skills', () => {
+  const config = buildCapacitorConfig({})
+  const ets = buildHarmonyConfigEts(config)
+  assert.ok(ets.includes("LINX_APP_ID: string = 'co.undefineds.linx'"))
+  assert.ok(ets.includes("LINX_SERVER_URL: string = 'https://linx.undefineds.cn'"))
+  assert.ok(ets.includes("LINX_ALLOW_MIXED_CONTENT: boolean = false"))
+  assert.ok(ets.includes("'id.undefineds.co'"))
+
+  const appJson = JSON.parse(buildHarmonyAppJson5(config, { HARMONYOS_VERSION_NAME: '0.1.0', HARMONYOS_VERSION_CODE: '1000005' }))
+  assert.equal(appJson.app.bundleName, 'co.undefineds.linx')
+  assert.equal(appJson.app.versionCode, 1000005)
+  assert.equal(appJson.app.versionName, '0.1.0')
+
+  const modJson = JSON.parse(buildHarmonyModuleJson5(config))
+  assert.ok(modJson.module.requestPermissions.some((p) => p.name === 'ohos.permission.INTERNET'))
+  const deepLinks = modJson.module.abilities[0].skills.flatMap((s) => s.uris || [])
+  assert.ok(deepLinks.some((u) => u.scheme === 'linx'))
+  assert.ok(deepLinks.some((u) => u.scheme === 'https' && u.host === 'linx.undefineds.cn' && u.pathStartWith === '/device'))
+
+  const lanConfig = buildCapacitorConfig({ LINX_MOBILE_SERVER_URL: 'http://192.168.1.20:5173' })
+  assert.ok(buildHarmonyConfigEts(lanConfig).includes('LINX_ALLOW_MIXED_CONTENT: boolean = true'))
 })
 
 test('patches android/app/build.gradle with release signing and env versioning idempotently', () => {

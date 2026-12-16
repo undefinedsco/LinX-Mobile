@@ -1,0 +1,191 @@
+name: iOS Build & TestFlight (Capacitor)
+
+on:
+  push:
+    tags:
+      - 'ios-v*'
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'Hosted LinX Web URL (default: https://linx.undefineds.cn)'
+        required: false
+        default: 'https://linx.undefineds.cn'
+      app_id:
+        description: 'iOS Bundle Identifier (default: co.undefineds.linx.apple)'
+        required: false
+        default: 'co.undefineds.linx.apple'
+      marketing_version:
+        description: 'Marketing version (CFBundleShortVersionString)'
+        required: false
+        default: '0.1.0'
+      upload_testflight:
+        description: 'Archive & upload IPA to TestFlight via App Store Connect API key'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: linx-mobile-ios
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  DEVELOPMENT_TEAM: X9RSF4AXVN
+
+jobs:
+  ios_build:
+    name: Build iOS App (Capacitor)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies & run unit tests
+        run: |
+          npm ci
+          npm test
+
+      - name: Sync Capacitor iOS project
+        env:
+          LINX_MOBILE_SERVER_URL: ${{ inputs.server_url || 'https://linx.undefineds.cn' }}
+          LINX_MOBILE_APP_ID: ${{ inputs.app_id || 'co.undefineds.linx.apple' }}
+        run: npm run sync:ios
+
+      - name: Build unsigned iOS Simulator app (compilation gate)
+        run: |
+          set -euo pipefail
+          cd ios/App
+          if [ -d App.xcworkspace ]; then
+            xcodebuild \
+              -workspace App.xcworkspace \
+              -scheme App \
+              -configuration Debug \
+              -sdk iphonesimulator \
+              -destination 'generic/platform=iOS Simulator' \
+              CODE_SIGNING_ALLOWED=NO \
+              build
+          else
+            xcodebuild \
+              -project App.xcodeproj \
+              -scheme App \
+              -configuration Debug \
+              -sdk iphonesimulator \
+              -destination 'generic/platform=iOS Simulator' \
+              CODE_SIGNING_ALLOWED=NO \
+              build
+          fi
+
+      - name: Archive, export IPA & upload to TestFlight (optional)
+        if: ${{ inputs.upload_testflight == true || startsWith(github.ref, 'refs/tags/ios-v') }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_P8_BASE64: ${{ secrets.ASC_PRIVATE_KEY_P8_BASE64 }}
+          MARKETING_VERSION: ${{ inputs.marketing_version || '0.1.0' }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          BUNDLE_ID: ${{ inputs.app_id || 'co.undefineds.linx.apple' }}
+        run: |
+          set -euo pipefail
+          : "${ASC_KEY_ID:?ASC_KEY_ID secret is required for TestFlight upload}"
+          : "${ASC_ISSUER_ID:?ASC_ISSUER_ID secret is required for TestFlight upload}"
+          : "${ASC_PRIVATE_KEY_P8_BASE64:?ASC_PRIVATE_KEY_P8_BASE64 secret is required for TestFlight upload}"
+
+          key_dir="$RUNNER_TEMP/asc"
+          mkdir -p "$key_dir" dist
+          key_path="$key_dir/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s' "$ASC_PRIVATE_KEY_P8_BASE64" | base64 --decode > "$key_path"
+          chmod 600 "$key_path"
+
+          export_plist="$RUNNER_TEMP/ExportOptions.plist"
+          cat > "$export_plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>teamID</key>
+            <string>${DEVELOPMENT_TEAM}</string>
+            <key>stripSwiftSymbols</key>
+            <true/>
+            <key>uploadSymbols</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+          archive_path="$RUNNER_TEMP/LinX.xcarchive"
+          export_dir="$RUNNER_TEMP/ipa-export"
+
+          cd ios/App
+          target_flag=(-project App.xcodeproj)
+          if [ -d App.xcworkspace ]; then
+            target_flag=(-workspace App.xcworkspace)
+          fi
+
+          xcodebuild "${target_flag[@]}" \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$archive_path" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$key_path" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            MARKETING_VERSION="$MARKETING_VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            archive
+
+          xcodebuild -exportArchive \
+            -archivePath "$archive_path" \
+            -exportOptionsPlist "$export_plist" \
+            -exportPath "$export_dir" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$key_path" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+          ipa_path="$(find "$export_dir" -maxdepth 1 -type f -name '*.ipa' | head -n 1)"
+          test -n "$ipa_path"
+          cp "$ipa_path" "$GITHUB_WORKSPACE/dist/LinX-ios-release.ipa"
+          shasum -a 256 "$GITHUB_WORKSPACE/dist/LinX-ios-release.ipa" > "$GITHUB_WORKSPACE/dist/LinX-ios-release.ipa.sha256"
+
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          cp "$key_path" "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          xcrun altool --upload-app \
+            --type ios \
+            -f "$GITHUB_WORKSPACE/dist/LinX-ios-release.ipa" \
+            --apiKey "$ASC_KEY_ID" \
+            --apiIssuer "$ASC_ISSUER_ID"
+
+          {
+            echo "### LinX Mobile iOS (Capacitor)"
+            echo "- Bundle ID: \`${BUNDLE_ID}\`"
+            echo "- Version: \`${MARKETING_VERSION} (${BUILD_NUMBER})\`"
+            echo "- Uploaded to TestFlight (App ID \`${{ vars.LINX_APPLE_ASC_APP_ID || '6769953951' }}\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean temporary ASC key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc" "$HOME/.appstoreconnect/private_keys"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.upload_testflight == true || startsWith(github.ref, 'refs/tags/ios-v') }}
+        with:
+          name: linx-mobile-ios-ipa
+          path: dist/*
+          retention-days: 30

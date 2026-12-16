@@ -94,25 +94,50 @@ export function patchAndroidAppBuildGradle(gradle) {
 }
 
 /**
- * Patches iOS Info.plist with the `linx://` custom URL scheme so QR/deep links
- * can route directly into `/device?code=...` inside LinX.
+ * Patches iOS Info.plist with:
+ * - `linx://` custom URL scheme so QR/deep links route into `/device?code=...`
+ * - `ITSAppUsesNonExemptEncryption = false` for unattended TestFlight uploads
+ * - `CFBundleDisplayName = LinX`
  */
-export function patchIosInfoPlist(plist) {
-  if (plist.includes('<string>linx</string>')) return plist
-  const urlTypesBlock = [
-    '\t<key>CFBundleURLTypes</key>',
-    '\t<array>',
-    '\t\t<dict>',
-    '\t\t\t<key>CFBundleURLName</key>',
-    '\t\t\t<string>co.undefineds.linx</string>',
-    '\t\t\t<key>CFBundleURLSchemes</key>',
-    '\t\t\t<array>',
-    '\t\t\t\t<string>linx</string>',
-    '\t\t\t</array>',
-    '\t\t</dict>',
-    '\t</array>',
-  ].join('\n')
-  return plist.replace('</dict>\n</plist>', `${urlTypesBlock}\n</dict>\n</plist>`)
+export function patchIosInfoPlist(plist, config = {}) {
+  let next = plist
+  const bundleId = config.appId || 'co.undefineds.linx'
+  const appName = config.appName || 'LinX'
+
+  if (!next.includes('<key>ITSAppUsesNonExemptEncryption</key>')) {
+    const complianceBlock = [
+      '\t<key>ITSAppUsesNonExemptEncryption</key>',
+      '\t<false/>',
+    ].join('\n')
+    next = next.replace('</dict>\n</plist>', `${complianceBlock}\n</dict>\n</plist>`)
+  }
+
+  if (!next.includes('<key>CFBundleDisplayName</key>')) {
+    const displayNameBlock = [
+      '\t<key>CFBundleDisplayName</key>',
+      `\t<string>${appName}</string>`,
+    ].join('\n')
+    next = next.replace('</dict>\n</plist>', `${displayNameBlock}\n</dict>\n</plist>`)
+  }
+
+  if (!next.includes('<string>linx</string>')) {
+    const urlTypesBlock = [
+      '\t<key>CFBundleURLTypes</key>',
+      '\t<array>',
+      '\t\t<dict>',
+      '\t\t\t<key>CFBundleURLName</key>',
+      `\t\t\t<string>${bundleId}</string>`,
+      '\t\t\t<key>CFBundleURLSchemes</key>',
+      '\t\t\t<array>',
+      '\t\t\t\t<string>linx</string>',
+      '\t\t\t</array>',
+      '\t\t</dict>',
+      '\t</array>',
+    ].join('\n')
+    next = next.replace('</dict>\n</plist>', `${urlTypesBlock}\n</dict>\n</plist>`)
+  }
+
+  return next
 }
 
 function runCap(args) {
@@ -169,11 +194,11 @@ function applyAndroidBrandAssets(config) {
   }
 }
 
-function applyIosBrandAssets() {
+function applyIosBrandAssets(config) {
   const plistPath = path.join(repoRoot, 'ios', 'App', 'App', 'Info.plist')
   if (existsSync(plistPath)) {
     const raw = readFileSync(plistPath, 'utf8')
-    const patched = patchIosInfoPlist(raw)
+    const patched = patchIosInfoPlist(raw, config)
     if (patched !== raw) writeFileSync(plistPath, patched, 'utf8')
   }
 
@@ -205,7 +230,7 @@ if (isMain) {
   if (platform === 'android') {
     applyAndroidBrandAssets(config)
   } else {
-    applyIosBrandAssets()
+    applyIosBrandAssets(config)
   }
 
   console.log(`[linx-mobile] ${platform} synced cleanly -> ${config.server?.url ?? config.webDir}`)

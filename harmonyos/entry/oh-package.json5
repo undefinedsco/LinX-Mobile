@@ -1,0 +1,9 @@
+{
+  "name": "entry",
+  "version": "0.1.0",
+  "description": "LinX HarmonyOS NEXT entry HAP",
+  "main": "",
+  "author": "undefineds",
+  "license": "UNLICENSED",
+  "dependencies": {}
+}

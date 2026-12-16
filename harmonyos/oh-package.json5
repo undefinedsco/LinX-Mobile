@@ -1,0 +1,6 @@
+{
+  "modelVersion": "5.0.0",
+  "description": "LinX HarmonyOS NEXT ArkWeb thin shell wrapping hosted linx-web",
+  "dependencies": {},
+  "devDependencies": {}
+}

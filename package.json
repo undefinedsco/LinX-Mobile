@@ -3,11 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "LinX Capacitor mobile shell (Android & iOS) wrapping hosted linx-web for automatic web upgrades",
+  "description": "LinX mobile shells (Android & iOS via Capacitor 7, HarmonyOS NEXT via ArkWeb) wrapping hosted linx-web for automatic web upgrades",
   "scripts": {
     "prepare:config": "node scripts/generate-capacitor-config.mjs",
     "sync:android": "node scripts/sync-platform.mjs android",
     "sync:ios": "node scripts/sync-platform.mjs ios",
+    "sync:harmonyos": "node scripts/sync-harmonyos.mjs",
     "open:android": "npx cap open android",
     "open:ios": "npx cap open ios",
     "test": "node --test test/*.test.mjs"
