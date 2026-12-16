@@ -56,8 +56,9 @@ jobs:
         env:
           LINX_MOBILE_SERVER_URL: ${{ inputs.server_url || 'https://linx.undefineds.cn' }}
           HARMONYOS_VERSION_NAME: ${{ inputs.version_name || '0.1.0' }}
-          HARMONYOS_VERSION_CODE: ${{ 1000000 + github.run_number }}
-        run: npm run sync:harmonyos
+        run: |
+          export HARMONYOS_VERSION_CODE=$((1000000 + GITHUB_RUN_NUMBER))
+          npm run sync:harmonyos
 
       - name: Validate HarmonyOS NEXT manifests, deep-link skills, and resources
         run: |
