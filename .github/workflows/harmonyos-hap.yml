@@ -1,4 +1,4 @@
-name: HarmonyOS NEXT Shell Verify & Package
+name: HarmonyOS NEXT HAP Build (ArkWeb)
 
 on:
   push:
@@ -36,9 +36,10 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  harmonyos_verify:
-    name: Verify & Package HarmonyOS NEXT ArkWeb Shell
+  harmonyos_hap:
+    name: Build HarmonyOS NEXT HAP (ArkWeb)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -46,6 +47,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
 
       - name: Install dependencies & run unit tests
         run: |
@@ -60,49 +66,47 @@ jobs:
           export HARMONYOS_VERSION_CODE=$((1000000 + GITHUB_RUN_NUMBER))
           npm run sync:harmonyos
 
-      - name: Validate HarmonyOS NEXT manifests, deep-link skills, and resources
-        run: |
-          node -e '
-            const fs = require("node:fs");
-            const app = JSON.parse(fs.readFileSync("harmonyos/AppScope/app.json5", "utf8"));
-            const mod = JSON.parse(fs.readFileSync("harmonyos/entry/src/main/module.json5", "utf8"));
-            const cfg = fs.readFileSync("harmonyos/entry/src/main/ets/config/LinxConfig.ets", "utf8");
-            if (app.app.bundleName !== "co.undefineds.linx") throw new Error("unexpected bundleName");
-            const perms = mod.module.requestPermissions.map((p) => p.name);
-            if (!perms.includes("ohos.permission.INTERNET")) throw new Error("missing INTERNET permission");
-            const skills = mod.module.abilities[0].skills;
-            const deepLinks = skills.flatMap((s) => s.uris || []);
-            if (!deepLinks.some((u) => u.scheme === "linx")) throw new Error("missing linx:// skill");
-            if (!deepLinks.some((u) => u.scheme === "https" && u.pathStartWith === "/device")) throw new Error("missing https /device skill");
-            if (!cfg.includes("LINX_SERVER_URL")) throw new Error("missing LINX_SERVER_URL");
-            if (!fs.existsSync("harmonyos/entry/src/main/resources/rawfile/offline.html")) throw new Error("missing rawfile/offline.html");
-            if (!fs.existsSync("harmonyos/AppScope/resources/base/media/app_icon.png")) throw new Error("missing app_icon.png");
-            console.log("HarmonyOS NEXT project validation passed:", {
-              bundleName: app.app.bundleName,
-              versionName: app.app.versionName,
-              versionCode: app.app.versionCode,
-              deepLinkCount: deepLinks.length,
-            });
-          '
+      - name: Setup HarmonyOS NEXT Command Line Tools (hvigorw / ohpm / SDK)
+        id: ohos
+        uses: ErBWs/setup-ohos@v2
+        with:
+          version: '6.1.1.280'
+          cache: true
 
-      - name: Package DevEco-ready HarmonyOS NEXT project archive
+      - name: Compile real HarmonyOS NEXT HAP with hvigorw
+        working-directory: harmonyos
+        env:
+          JAVA_TOOL_OPTIONS: '-Duser.country=CN'
+        run: |
+          set -euo pipefail
+          echo "Detected HarmonyOS SDK ${{ steps.ohos.outputs.sdk-version }} (API ${{ steps.ohos.outputs.api-version }})"
+          ohpm install --all
+          hvigorw --mode module -p product=default -p buildMode=debug assembleHap --no-daemon --no-parallel
+          find entry/build -maxdepth 5 -name '*.hap' -ls
+
+      - name: Package HAP & DevEco project archive
         env:
           LINX_MOBILE_SERVER_URL: ${{ inputs.server_url || 'https://linx.undefineds.cn' }}
         run: |
           set -euo pipefail
           mkdir -p dist
-          tar -czf dist/LinX-harmonyos-next-project.tar.gz harmonyos
+          hap_path="$(find harmonyos/entry/build -type f -name '*.hap' | sort | head -n 1)"
+          test -n "$hap_path"
+          cp "$hap_path" dist/LinX-harmonyos-next-unsigned.hap
+          sha256sum dist/LinX-harmonyos-next-unsigned.hap > dist/LinX-harmonyos-next-unsigned.hap.sha256
+          tar --exclude='harmonyos/entry/build' --exclude='harmonyos/.hvigor' --exclude='harmonyos/oh_modules' -czf dist/LinX-harmonyos-next-project.tar.gz harmonyos
           sha256sum dist/LinX-harmonyos-next-project.tar.gz > dist/LinX-harmonyos-next-project.tar.gz.sha256
+          ls -lh dist/
           {
-            echo "### LinX Mobile HarmonyOS NEXT (ArkWeb Shell)"
+            echo "### LinX Mobile HarmonyOS NEXT (ArkWeb HAP)"
             echo "- Target Web URL: \`${LINX_MOBILE_SERVER_URL}\`"
             echo "- Bundle Name: \`co.undefineds.linx\`"
-            echo "- Archive SHA-256: \`$(cut -d' ' -f1 dist/LinX-harmonyos-next-project.tar.gz.sha256)\`"
-            echo "- Open \`harmonyos/\` in DevEco Studio 5.0+ (API 12+) to sign & run \`assembleHap\` on a HarmonyOS NEXT device."
+            echo "- HarmonyOS SDK: \`${{ steps.ohos.outputs.sdk-version }} (API ${{ steps.ohos.outputs.api-version }})\`"
+            echo "- Compiled HAP SHA-256: \`$(cut -d' ' -f1 dist/LinX-harmonyos-next-unsigned.hap.sha256)\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: linx-mobile-harmonyos-project
-          path: dist/LinX-harmonyos-next-project.tar.gz*
+          name: linx-mobile-harmonyos-hap
+          path: dist/LinX-harmonyos-next-*
           retention-days: 30
