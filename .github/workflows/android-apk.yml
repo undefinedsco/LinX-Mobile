@@ -1,0 +1,137 @@
+name: Android APK (Capacitor)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'Hosted LinX Web URL (default: https://linx.undefineds.cn)'
+        required: false
+        default: 'https://linx.undefineds.cn'
+      upload_pgyer:
+        description: 'Upload signed release APK to Pgyer (requires PGYER_API_KEY + Android keystore secrets)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  android_apk:
+    name: Build Android APK (Capacitor)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies & run unit tests
+        run: |
+          npm ci
+          npm test
+
+      - name: Sync Capacitor Android project
+        env:
+          LINX_MOBILE_SERVER_URL: ${{ inputs.server_url || 'https://linx.undefineds.cn' }}
+        run: npm run sync:android
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Build debug APK (always directly installable)
+        working-directory: android
+        env:
+          ANDROID_VERSION_NAME: 0.1.0
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Build signed release APK (when keystore secrets are configured)
+        id: release_apk
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_TYPE: ${{ secrets.ANDROID_KEYSTORE_TYPE }}
+          ANDROID_VERSION_NAME: 0.1.0
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_RELEASE_KEYSTORE_BASE64:-}" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] || [ -z "${ANDROID_KEY_ALIAS:-}" ] || [ -z "${ANDROID_KEY_PASSWORD:-}" ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "Keystore secrets not present; skipping signed release APK."
+            exit 0
+          fi
+          mkdir -p android/app/signing
+          keystore_path="$PWD/android/app/signing/release.keystore"
+          printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+          chmod 600 "$keystore_path"
+          export ANDROID_KEYSTORE_PATH="$keystore_path"
+          (cd android && ./gradlew assembleRelease --no-daemon)
+          rm -f "$keystore_path"
+          apk_path="$(find android/app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' | sort | head -n 1)"
+          if [ -n "$apk_path" ]; then
+            mkdir -p dist
+            cp "$apk_path" dist/LinX-android-release.apk
+            sha256sum dist/LinX-android-release.apk > dist/LinX-android-release.apk.sha256
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "apk_path=$PWD/dist/LinX-android-release.apk" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Package debug APK & write summary
+        env:
+          LINX_MOBILE_SERVER_URL: ${{ inputs.server_url || 'https://linx.undefineds.cn' }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/LinX-android-debug.apk
+          sha256sum dist/LinX-android-debug.apk > dist/LinX-android-debug.apk.sha256
+          ls -lh dist/
+          {
+            echo "### LinX Mobile Android APK (Capacitor)"
+            echo "- Target Web URL: \`${LINX_MOBILE_SERVER_URL}\`"
+            echo "- Version: \`0.1.0 (${GITHUB_RUN_NUMBER})\`"
+            echo "- Debug APK SHA-256: \`$(cut -d' ' -f1 dist/LinX-android-debug.apk.sha256)\`"
+            if [ -f dist/LinX-android-release.apk.sha256 ]; then
+              echo "- Signed Release APK SHA-256: \`$(cut -d' ' -f1 dist/LinX-android-release.apk.sha256)\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linx-mobile-android-apk
+          path: dist/*
+          retention-days: 30
+
+      - name: Upload signed release APK to Pgyer (optional)
+        if: ${{ inputs.upload_pgyer == true && steps.release_apk.outputs.signed == 'true' }}
+        uses: PGYER/pgyer-upload-app-action@v1.3
+        with:
+          _api_key: ${{ secrets.PGYER_API_KEY }}
+          appFilePath: ${{ steps.release_apk.outputs.apk_path }}
+          buildInstallType: "1"
+          buildUpdateDescription: |
+            LinX Mobile Capacitor 0.1.0 (${{ github.run_number }})
+            Web URL: ${{ inputs.server_url || 'https://linx.undefineds.cn' }}
