@@ -59,9 +59,15 @@ jobs:
           LINX_MOBILE_APP_ID: ${{ inputs.app_id || 'co.undefineds.linx.apple' }}
         run: npm run sync:ios
 
-      - name: Build unsigned iOS Simulator app (compilation gate)
+      - name: Build unsigned iOS Simulator app & verify in booted iOS Simulator
+        env:
+          BUNDLE_ID: ${{ inputs.app_id || 'co.undefineds.linx.apple' }}
         run: |
           set -euo pipefail
+          dd_dir="$RUNNER_TEMP/ios-dd"
+          qa_dir="$GITHUB_WORKSPACE/dist/ios-simulator-qa"
+          mkdir -p "$dd_dir" "$qa_dir"
+
           cd ios/App
           if [ -d App.xcworkspace ]; then
             xcodebuild \
@@ -70,6 +76,7 @@ jobs:
               -configuration Debug \
               -sdk iphonesimulator \
               -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath "$dd_dir" \
               CODE_SIGNING_ALLOWED=NO \
               build
           else
@@ -79,9 +86,52 @@ jobs:
               -configuration Debug \
               -sdk iphonesimulator \
               -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath "$dd_dir" \
               CODE_SIGNING_ALLOWED=NO \
               build
           fi
+
+          app_bundle="$(find "$dd_dir/Build/Products/Debug-iphonesimulator" -maxdepth 2 -name '*.app' | head -n 1)"
+          test -d "$app_bundle"
+          echo "Built iOS Simulator app: $app_bundle"
+
+          sim_udid="$(xcrun simctl list devices available -j | node -e '
+            const data = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+            const runtimes = Object.keys(data.devices || {}).filter((k) => k.includes("iOS")).sort().reverse();
+            for (const rt of runtimes) {
+              const list = data.devices[rt] || [];
+              const iphone = list.find((d) => d.isAvailable && /iPhone/.test(d.name));
+              if (iphone) {
+                console.log(iphone.udid);
+                process.exit(0);
+              }
+            }
+          ')"
+          test -n "$sim_udid"
+          echo "Booting iOS Simulator: $sim_udid"
+
+          xcrun simctl boot "$sim_udid" || true
+          xcrun simctl bootstatus "$sim_udid" -b
+          xcrun simctl install "$sim_udid" "$app_bundle"
+
+          echo "Launching $BUNDLE_ID in iOS Simulator..."
+          xcrun simctl launch "$sim_udid" "$BUNDLE_ID"
+          sleep 10
+          xcrun simctl io "$sim_udid" screenshot "$qa_dir/01-ios-launch.png"
+
+          echo "Testing linx://device?code=XK92-M4P1 deep link in iOS Simulator..."
+          xcrun simctl openurl "$sim_udid" "linx://device?code=XK92-M4P1"
+          sleep 5
+          xcrun simctl io "$sim_udid" screenshot "$qa_dir/02-ios-deeplink.png"
+
+          xcrun simctl shutdown "$sim_udid" || true
+          ls -lh "$qa_dir"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linx-mobile-ios-simulator-qa
+          path: dist/ios-simulator-qa/*
+          retention-days: 14
 
       - name: Archive, export IPA & upload to TestFlight (optional)
         if: ${{ inputs.upload_testflight == true || startsWith(github.ref, 'refs/tags/ios-v') }}
