@@ -202,10 +202,12 @@ function applyIosBrandAssets(config) {
     if (patched !== raw) writeFileSync(plistPath, patched, 'utf8')
   }
 
-  const icon512 = path.join(repoRoot, 'assets', 'icon-512.png')
+  const icon1024 = path.join(repoRoot, 'assets', 'icon-1024.png')
+  const iconFallback = path.join(repoRoot, 'assets', 'icon-512.png')
+  const iosIconSrc = existsSync(icon1024) ? icon1024 : iconFallback
   const iosIconDest = path.join(repoRoot, 'ios', 'App', 'App', 'Assets.xcassets', 'AppIcon.appiconset', 'AppIcon-512@2x.png')
-  if (existsSync(icon512) && existsSync(path.dirname(iosIconDest))) {
-    copyFileSync(icon512, iosIconDest)
+  if (existsSync(iosIconSrc) && existsSync(path.dirname(iosIconDest))) {
+    copyFileSync(iosIconSrc, iosIconDest)
   }
 }
 
