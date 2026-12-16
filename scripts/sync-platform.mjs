@@ -67,7 +67,7 @@ export function patchAndroidAppBuildGradle(gradle) {
   }
 
   if (!next.includes('ANDROID_KEYSTORE_PATH')) {
-    const signingBlock = `    signingConfigs {
+    const replacement = `    signingConfigs {
         release {
             def ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
             if (ksPath) {
@@ -82,12 +82,12 @@ export function patchAndroidAppBuildGradle(gradle) {
             }
         }
     }
-    buildTypes {`
-    next = next.replace('    buildTypes {', signingBlock)
-    next = next.replace(
-      '        release {\n',
-      '        release {\n            if (System.getenv("ANDROID_KEYSTORE_PATH")) {\n                signingConfig signingConfigs.release\n            }\n',
-    )
+    buildTypes {
+        release {
+            if (System.getenv("ANDROID_KEYSTORE_PATH")) {
+                signingConfig signingConfigs.release
+            }`
+    next = next.replace(/    buildTypes \{\r?\n        release \{/, replacement)
   }
 
   return next

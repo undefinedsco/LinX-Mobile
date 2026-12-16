@@ -88,5 +88,6 @@ test('patches android/app/build.gradle with release signing and env versioning i
   assert.ok(once.includes('ANDROID_VERSION_CODE'))
   assert.ok(once.includes('ANDROID_KEYSTORE_PATH'))
   assert.ok(once.includes('signingConfig signingConfigs.release'))
+  assert.ok(once.indexOf('buildTypes {') < once.indexOf('signingConfig signingConfigs.release'))
   assert.equal(patchAndroidAppBuildGradle(once), once)
 })
