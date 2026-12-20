@@ -89,7 +89,7 @@ export function buildHarmonyModuleJson5(config) {
           description: '$string:EntryAbility_desc',
           icon: '$media:icon',
           label: '$string:EntryAbility_label',
-          startWindowIcon: '$media:icon',
+          startWindowIcon: '$media:start_icon',
           startWindowBackground: '$color:start_window_background',
           exported: true,
           launchType: 'singleton',
