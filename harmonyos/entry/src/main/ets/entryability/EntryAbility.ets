@@ -24,9 +24,15 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
-    windowStage.getMainWindow((err, win) => {
-      if (!err && win) {
+    windowStage.loadContent('pages/Index', (err) => {
+      if (err.code) {
+        hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to load Index page: %{public}s', JSON.stringify(err))
+        return
+      }
+      windowStage.getMainWindow((winErr, win) => {
+        if (winErr || !win) return
         try {
+          win.setWindowBackgroundColor(LINX_PAPER_BG)
           win.setWindowSystemBarProperties({
             statusBarColor: LINX_PAPER_BG,
             statusBarContentColor: '#2B2621',
@@ -36,13 +42,7 @@ export default class EntryAbility extends UIAbility {
         } catch (barErr) {
           hilog.warn(LOG_DOMAIN, LOG_TAG, 'System bar styling skipped: %{public}s', JSON.stringify(barErr))
         }
-      }
-    })
-
-    windowStage.loadContent('pages/Index', (err) => {
-      if (err.code) {
-        hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to load Index page: %{public}s', JSON.stringify(err))
-      }
+      })
     })
   }
 }

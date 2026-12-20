@@ -170,5 +170,6 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor(LINX_PAPER_BG)
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 }
