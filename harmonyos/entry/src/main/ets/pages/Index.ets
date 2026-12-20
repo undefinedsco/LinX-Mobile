@@ -127,6 +127,11 @@ struct Index {
         .mixedMode(LINX_ALLOW_MIXED_CONTENT ? MixedMode.Compatible : MixedMode.None)
         .onLoadIntercept((event) => {
           const url = event?.data?.getRequestUrl?.() ?? ''
+          if (url.startsWith('linx-retry://')) {
+            this.showingOffline = false
+            this.webController.loadUrl(LINX_SERVER_URL)
+            return true
+          }
           if (!url || url.startsWith('resource://') || url.startsWith('about:') || url.startsWith('blob:') || url.startsWith('data:')) {
             return false
           }
@@ -146,10 +151,14 @@ struct Index {
         })
         .onErrorReceive((event) => {
           const isMainFrame = event?.request?.isMainFrame?.() ?? false
-          if (isMainFrame) {
-            this.showingOffline = true
-            this.webController.loadUrl($rawfile('offline.html'))
+          const errorCode = event?.error?.getErrorCode?.() ?? 0
+          const requestUrl = event?.request?.getRequestUrl?.() ?? ''
+          // ERR_ABORTED (-3) fires on normal OIDC / SPA redirects; never hijack with offline.html.
+          if (!isMainFrame || errorCode === -3 || requestUrl.startsWith('resource://')) {
+            return
           }
+          this.showingOffline = true
+          this.webController.loadUrl($rawfile('offline.html'))
         })
         .onPageEnd((event) => {
           const url = event?.url ?? ''

@@ -83,7 +83,7 @@
         <div class="mark" aria-hidden="true">LX</div>
         <h1>暂时连不上 LinX</h1>
         <p>请检查手机网络或服务是否在线，恢复后点击下方按钮即可重新进入最新版 LinX。</p>
-        <button type="button" onclick="window.location.reload()">重新连接</button>
+        <button type="button" onclick="(function(){ if (window.location.protocol === 'resource:' || window.location.protocol === 'file:') { window.location.href = 'linx-retry://reload'; } else if (window.location.protocol === 'http:' || window.location.protocol === 'https:') { window.location.reload(); } else { window.location.href = 'https://linx.undefineds.cn'; } })()">重新连接</button>
       </section>
     </main>
   </body>
