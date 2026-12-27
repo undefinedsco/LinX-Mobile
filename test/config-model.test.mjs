@@ -96,6 +96,12 @@ test('generates HarmonyOS NEXT ArkWeb config, app.json5, and module.json5 with d
 
   const modJson = JSON.parse(buildHarmonyModuleJson5(config))
   assert.ok(modJson.module.requestPermissions.some((p) => p.name === 'ohos.permission.INTERNET'))
+  const micPerm = modJson.module.requestPermissions.find((p) => p.name === 'ohos.permission.MICROPHONE')
+  assert.ok(micPerm)
+  assert.equal(micPerm.reason, '$string:microphone_permission_reason')
+  assert.deepEqual(micPerm.usedScene, { abilities: ['EntryAbility'], when: 'always' })
+  assert.ok(modJson.module.requestPermissions.some((p) => p.name === 'ohos.permission.KEEP_BACKGROUND_RUNNING'))
+  assert.deepEqual(modJson.module.abilities[0].backgroundModes, ['audioRecording', 'audioPlayback'])
   const deepLinks = modJson.module.abilities[0].skills.flatMap((s) => s.uris || [])
   assert.ok(deepLinks.some((u) => u.scheme === 'linx'))
   assert.ok(deepLinks.some((u) => u.scheme === 'https' && u.host === 'linx.undefineds.cn' && u.pathStartWith === '/device'))

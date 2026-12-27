@@ -81,6 +81,15 @@ export function buildHarmonyModuleJson5(config) {
       requestPermissions: [
         { name: 'ohos.permission.INTERNET' },
         { name: 'ohos.permission.GET_NETWORK_INFO' },
+        {
+          name: 'ohos.permission.MICROPHONE',
+          reason: '$string:microphone_permission_reason',
+          usedScene: {
+            abilities: ['EntryAbility'],
+            when: 'always',
+          },
+        },
+        { name: 'ohos.permission.KEEP_BACKGROUND_RUNNING' },
       ],
       abilities: [
         {
@@ -93,6 +102,7 @@ export function buildHarmonyModuleJson5(config) {
           startWindowBackground: '$color:start_window_background',
           exported: true,
           launchType: 'singleton',
+          backgroundModes: ['audioRecording', 'audioPlayback'],
           skills: [
             {
               entities: ['entity.system.home'],
