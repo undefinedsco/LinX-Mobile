@@ -95,7 +95,9 @@ test('generates HarmonyOS NEXT ArkWeb config, app.json5, and module.json5 with d
   assert.equal(appJson.app.versionName, '0.1.0')
 
   const modJson = JSON.parse(buildHarmonyModuleJson5(config))
-  assert.ok(modJson.module.requestPermissions.some((p) => p.name === 'ohos.permission.INTERNET'))
+  const permNames = modJson.module.requestPermissions.map((p) => p.name)
+  assert.equal(new Set(permNames).size, permNames.length)
+  assert.ok(permNames.includes('ohos.permission.INTERNET'))
   const micPerm = modJson.module.requestPermissions.find((p) => p.name === 'ohos.permission.MICROPHONE')
   assert.ok(micPerm)
   assert.equal(micPerm.reason, '$string:microphone_permission_reason')

@@ -74,7 +74,8 @@ export class AudioCaptureController {
   private permissionState: VoicePermissionState = 'unknown'
   private backgroundTaskActive: boolean = false
   private routeInfo: VoiceRouteInfo = createEmptyRouteInfo()
-  private transitionInFlight: boolean = false
+  private transitionEpoch: number = 0
+  private released: boolean = false
 
   constructor(context: common.UIAbilityContext, callbacks: AudioCaptureCallbacks) {
     this.context = context
@@ -210,8 +211,8 @@ export class AudioCaptureController {
     return info
   }
 
-  private async startBackgroundTask(): Promise<void> {
-    if (this.backgroundTaskActive) {
+  private async startBackgroundTask(epoch: number): Promise<void> {
+    if (this.backgroundTaskActive || this.transitionEpoch !== epoch || this.released) {
       return
     }
     try {
@@ -227,11 +228,25 @@ export class AudioCaptureController {
         wantAgentFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG],
       }
       const agent = await wantAgent.getWantAgent(info)
+      if (this.transitionEpoch !== epoch || this.released) {
+        return
+      }
       await backgroundTaskManager.startBackgroundRunning(
         this.context,
         backgroundTaskManager.BackgroundMode.AUDIO_RECORDING,
         agent,
       )
+      if (this.transitionEpoch !== epoch || this.released) {
+        // Superseded while awaiting startBackgroundRunning; stop immediately so task cannot leak.
+        try {
+          await backgroundTaskManager.stopBackgroundRunning(this.context)
+        } catch {
+          // Best-effort cleanup.
+        }
+        this.backgroundTaskActive = false
+        this.callbacks.onBackgroundTaskChange(false)
+        return
+      }
       this.backgroundTaskActive = true
       this.callbacks.onBackgroundTaskChange(true)
       hilog.info(LOG_DOMAIN, LOG_TAG, 'Background AUDIO_RECORDING task started')
@@ -279,19 +294,42 @@ export class AudioCaptureController {
     return audio.SourceType.SOURCE_TYPE_VOICE_RECOGNITION
   }
 
+  private async destroyCapturerInstance(instance: audio.AudioCapturer): Promise<void> {
+    try {
+      instance.off('readData')
+    } catch {
+      // Best-effort listener cleanup.
+    }
+    try {
+      await instance.stop()
+    } catch {
+      // Capturer may already be stopped/released.
+    }
+    try {
+      await instance.release()
+    } catch {
+      // Best-effort release.
+    }
+  }
+
   async start(mode: VoiceCaptureMode): Promise<boolean> {
     if (mode === 'idle') {
       await this.stop()
       return true
     }
-    if (this.transitionInFlight) {
-      hilog.warn(LOG_DOMAIN, LOG_TAG, 'Ignoring overlapping capture start for mode=%{public}s', mode)
+    if (this.released) {
       return false
     }
 
-    this.transitionInFlight = true
+    this.transitionEpoch += 1
+    const epoch = this.transitionEpoch
+    let localCapturer: audio.AudioCapturer | null = null
+
     try {
       const granted = await this.ensureMicrophonePermission()
+      if (this.transitionEpoch !== epoch || this.released) {
+        return false
+      }
       if (!granted) {
         this.callbacks.onError('未授予麦克风权限')
         return false
@@ -303,8 +341,16 @@ export class AudioCaptureController {
       }
 
       await this.teardownCapturer()
+      if (this.transitionEpoch !== epoch || this.released) {
+        return false
+      }
+
       this.currentMode = mode
       await this.configureRoutingForMode(mode)
+      if (this.transitionEpoch !== epoch || this.released) {
+        this.currentMode = 'idle'
+        return false
+      }
 
       const streamInfo: audio.AudioStreamInfo = {
         samplingRate: audio.AudioSamplingRate.SAMPLE_RATE_16000,
@@ -322,29 +368,62 @@ export class AudioCaptureController {
       }
 
       const capturer = await audio.createAudioCapturer(options)
+      localCapturer = capturer
+      if (this.transitionEpoch !== epoch || this.released) {
+        await this.destroyCapturerInstance(capturer)
+        localCapturer = null
+        this.currentMode = 'idle'
+        return false
+      }
+
       this.capturer = capturer
       capturer.on('readData', (buffer: ArrayBuffer) => {
-        if (this.capturing && buffer.byteLength > 0) {
+        if (this.capturing && this.capturer === capturer && buffer.byteLength > 0) {
           this.callbacks.onFrame(buffer)
         }
       })
 
       await capturer.start()
+      if (this.transitionEpoch !== epoch || this.released || this.capturer !== capturer) {
+        if (this.capturer === capturer) {
+          this.capturer = null
+          this.capturing = false
+        }
+        await this.destroyCapturerInstance(capturer)
+        localCapturer = null
+        await this.stopBackgroundTask()
+        this.currentMode = 'idle'
+        return false
+      }
+
       this.capturing = true
-      await this.startBackgroundTask()
+      await this.startBackgroundTask(epoch)
+      if (this.transitionEpoch !== epoch || this.released) {
+        await this.teardownCapturer()
+        await this.stopBackgroundTask()
+        this.currentMode = 'idle'
+        return false
+      }
+
       this.refreshRouteInfo()
       hilog.info(LOG_DOMAIN, LOG_TAG, 'Capture started mode=%{public}s sampleRate=%{public}d', mode, VOICE_SAMPLE_RATE)
       return true
     } catch (err) {
-      const message = `启动录音失败: ${this.describeError(err)}`
-      hilog.error(LOG_DOMAIN, LOG_TAG, '%{public}s', message)
-      await this.teardownCapturer()
-      await this.stopBackgroundTask()
-      this.currentMode = 'idle'
-      this.callbacks.onError(message)
+      if (localCapturer) {
+        if (this.capturer === localCapturer) {
+          this.capturer = null
+        }
+        await this.destroyCapturerInstance(localCapturer)
+      }
+      if (this.transitionEpoch === epoch) {
+        const message = `启动录音失败: ${this.describeError(err)}`
+        hilog.error(LOG_DOMAIN, LOG_TAG, '%{public}s', message)
+        await this.teardownCapturer()
+        await this.stopBackgroundTask()
+        this.currentMode = 'idle'
+        this.callbacks.onError(message)
+      }
       return false
-    } finally {
-      this.transitionInFlight = false
     }
   }
 
@@ -355,31 +434,21 @@ export class AudioCaptureController {
     if (!existing) {
       return
     }
-    try {
-      existing.off('readData')
-    } catch {
-      // Best-effort listener cleanup.
-    }
-    try {
-      await existing.stop()
-    } catch {
-      // Capturer may already be stopped/released.
-    }
-    try {
-      await existing.release()
-    } catch {
-      // Best-effort release.
-    }
+    await this.destroyCapturerInstance(existing)
   }
 
   async stop(): Promise<void> {
+    this.transitionEpoch += 1
     await this.teardownCapturer()
     await this.stopBackgroundTask()
     this.currentMode = 'idle'
-    this.refreshRouteInfo()
+    if (!this.released) {
+      this.refreshRouteInfo()
+    }
   }
 
   async release(): Promise<void> {
+    this.released = true
     await this.stop()
     if (this.routingManager && this.deviceChangeHandler) {
       try {

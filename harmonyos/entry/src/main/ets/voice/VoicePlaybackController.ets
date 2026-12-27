@@ -59,25 +59,31 @@ export class VoicePlaybackController {
     })
   }
 
-  private cleanupTempFile(): void {
-    if (this.activeFileFd >= 0) {
+  private cleanupTempFileAt(path: string, fd: number): void {
+    if (fd >= 0) {
       try {
-        fileIo.closeSync(this.activeFileFd)
+        fileIo.closeSync(fd)
       } catch {
         // Ignore close errors during teardown.
       }
-      this.activeFileFd = -1
     }
-    if (this.activeFilePath) {
+    if (path) {
       try {
-        if (fileIo.accessSync(this.activeFilePath)) {
-          fileIo.unlinkSync(this.activeFilePath)
+        if (fileIo.accessSync(path)) {
+          fileIo.unlinkSync(path)
         }
       } catch {
         // Ignore unlink errors during teardown.
       }
-      this.activeFilePath = ''
     }
+  }
+
+  private cleanupTempFile(): void {
+    const fd = this.activeFileFd
+    const path = this.activeFilePath
+    this.activeFileFd = -1
+    this.activeFilePath = ''
+    this.cleanupTempFileAt(path, fd)
   }
 
   private async releasePlayer(): Promise<void> {
@@ -115,20 +121,56 @@ export class VoicePlaybackController {
     const seq = this.playbackSeq
     const safeExt = fileExtension.startsWith('.') ? fileExtension : `.${fileExtension || 'mp3'}`
     const tempPath = `${this.context.cacheDir}/linx_tts_${seq}${safeExt}`
+    let writeFd: number = -1
+    let readFd: number = -1
+    let localPlayer: media.AVPlayer | null = null
 
+    this.activeFilePath = tempPath
     try {
       const writeFile = fileIo.openSync(
         tempPath,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC,
       )
-      fileIo.writeSync(writeFile.fd, audioBuffer)
-      fileIo.closeSync(writeFile.fd)
+      writeFd = writeFile.fd
+      try {
+        fileIo.writeSync(writeFd, audioBuffer)
+      } finally {
+        try {
+          fileIo.closeSync(writeFd)
+        } catch {
+          // Ignore close error on write fd.
+        }
+        writeFd = -1
+      }
+
+      if (this.playbackSeq !== seq) {
+        this.cleanupTempFileAt(tempPath, -1)
+        if (this.activeFilePath === tempPath) {
+          this.activeFilePath = ''
+        }
+        return false
+      }
 
       const readFile = fileIo.openSync(tempPath, fileIo.OpenMode.READ_ONLY)
-      this.activeFilePath = tempPath
-      this.activeFileFd = readFile.fd
+      readFd = readFile.fd
+      this.activeFileFd = readFd
 
       const player = await media.createAVPlayer()
+      localPlayer = player
+      if (this.playbackSeq !== seq) {
+        try {
+          await player.release()
+        } catch {
+          // Best-effort release of superseded player.
+        }
+        if (this.activeFilePath === tempPath) {
+          this.cleanupTempFile()
+        } else {
+          this.cleanupTempFileAt(tempPath, readFd)
+        }
+        return false
+      }
+
       this.player = player
       this.lastError = ''
 
@@ -145,11 +187,25 @@ export class VoicePlaybackController {
           }
           player.audioRendererInfo = rendererInfo
           player.prepare().catch((err: Object) => {
+            if (this.player !== player) {
+              return
+            }
             hilog.error(LOG_DOMAIN, LOG_TAG, 'AVPlayer prepare failed: %{public}s', this.describeError(err))
+            this.playing = false
+            this.lastError = 'TTS 准备播放失败'
+            this.emitState()
+            this.releasePlayer().catch(() => {})
           })
         } else if (state === 'prepared') {
           player.play().catch((err: Object) => {
+            if (this.player !== player) {
+              return
+            }
             hilog.error(LOG_DOMAIN, LOG_TAG, 'AVPlayer play failed: %{public}s', this.describeError(err))
+            this.playing = false
+            this.lastError = 'TTS 启动播放失败'
+            this.emitState()
+            this.releasePlayer().catch(() => {})
           })
         } else if (state === 'playing') {
           this.playing = true
@@ -187,16 +243,35 @@ export class VoicePlaybackController {
       player.fdSrc = fdSrc
       return true
     } catch (err) {
-      this.lastError = `TTS 播放启动失败: ${this.describeError(err)}`
-      this.playing = false
-      hilog.error(LOG_DOMAIN, LOG_TAG, '%{public}s', this.lastError)
-      await this.releasePlayer()
-      this.emitState()
+      if (writeFd >= 0) {
+        try {
+          fileIo.closeSync(writeFd)
+        } catch {
+          // Ignore close error on error path.
+        }
+      }
+      if (this.playbackSeq === seq) {
+        this.lastError = `TTS 播放启动失败: ${this.describeError(err)}`
+        this.playing = false
+        hilog.error(LOG_DOMAIN, LOG_TAG, '%{public}s', this.lastError)
+        await this.releasePlayer()
+        this.emitState()
+      } else {
+        if (localPlayer) {
+          try {
+            await localPlayer.release()
+          } catch {
+            // Best-effort release.
+          }
+        }
+        this.cleanupTempFileAt(tempPath, readFd)
+      }
       return false
     }
   }
 
   async stop(): Promise<void> {
+    this.playbackSeq += 1
     const wasPlaying = this.playing
     this.playing = false
     await this.releasePlayer()

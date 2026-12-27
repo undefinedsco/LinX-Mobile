@@ -1,6 +1,13 @@
 import { http } from '@kit.NetworkKit'
 import { util } from '@kit.ArkTS'
 import { hilog } from '@kit.PerformanceAnalysisKit'
+import {
+  buildGatewayEndpoint,
+  extractGatewayOrigin,
+  normalizeGatewayBaseUrl,
+  resolveAudioExtension,
+} from './VoiceGatewayUrl'
+import { readHeaderCaseInsensitive } from './VoiceHeaderLookup'
 import { VoiceGatewayConfig } from './VoiceTypes'
 
 const LOG_DOMAIN = 0x0000
@@ -33,42 +40,6 @@ interface RequestHeaders {
   Authorization?: string
 }
 
-function normalizeBaseUrl(raw: string): string {
-  const trimmed = raw.trim()
-  if (!trimmed.startsWith('https://') && !trimmed.startsWith('http://')) {
-    return ''
-  }
-  let end = trimmed.length
-  while (end > 0 && trimmed.charAt(end - 1) === '/') {
-    end -= 1
-  }
-  return trimmed.slice(0, end)
-}
-
-function resolveAudioExtension(contentType: string, fallbackFormat: string): string {
-  const lower = contentType.toLowerCase()
-  if (lower.includes('wav')) {
-    return '.wav'
-  }
-  if (lower.includes('mpeg') || lower.includes('mp3')) {
-    return '.mp3'
-  }
-  if (lower.includes('aac') || lower.includes('mp4')) {
-    return '.m4a'
-  }
-  if (lower.includes('ogg') || lower.includes('opus')) {
-    return '.ogg'
-  }
-  if (lower.includes('flac')) {
-    return '.flac'
-  }
-  const cleanFallback = fallbackFormat.trim().toLowerCase()
-  if (cleanFallback === 'wav' || cleanFallback === 'mp3' || cleanFallback === 'aac' || cleanFallback === 'flac') {
-    return `.${cleanFallback}`
-  }
-  return '.mp3'
-}
-
 /**
  * Industry-standard OpenAI-compatible audio HTTP client.
  *
@@ -76,11 +47,16 @@ function resolveAudioExtension(contentType: string, fallbackFormat: string): str
  * - `POST /v1/audio/transcriptions` (multipart WAV upload)
  * - `POST /v1/audio/speech` (JSON -> binary audio)
  *
- * Security invariant: `authToken` is stored solely in memory on this instance
- * and is never logged, returned, or serialized to WebView snapshots.
+ * Security invariants:
+ * - `authToken` is stored solely in memory on this instance and is never
+ *   logged, returned, or serialized to WebView snapshots.
+ * - Changing `baseUrl` (including origin changes) clears any previously stored
+ *   `authToken` unless a new token is explicitly supplied in the same call.
+ * - Non-loopback cleartext `http://` URLs are rejected.
  */
 export class VoiceGatewayClient {
   private baseUrl: string = ''
+  private origin: string = ''
   private authToken: string = ''
   private sttModel: string = DEFAULT_STT_MODEL
   private ttsModel: string = DEFAULT_TTS_MODEL
@@ -89,20 +65,32 @@ export class VoiceGatewayClient {
   private language: string = ''
 
   configure(config: VoiceGatewayConfig): boolean {
-    const normalized = normalizeBaseUrl(config.baseUrl)
-    if (!normalized) {
-      hilog.warn(LOG_DOMAIN, LOG_TAG, 'Rejected invalid voice gateway URL scheme')
+    if (!config || typeof config.baseUrl !== 'string') {
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'Rejected missing voice gateway URL')
       return false
     }
+    const normalized = normalizeGatewayBaseUrl(config.baseUrl)
+    if (!normalized) {
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'Rejected invalid voice gateway URL')
+      return false
+    }
+    const nextOrigin = extractGatewayOrigin(normalized)
+    const baseChanged = this.baseUrl.length > 0 && (normalized !== this.baseUrl || nextOrigin !== this.origin)
     this.baseUrl = normalized
+    this.origin = nextOrigin
+
     if (typeof config.authToken === 'string') {
       this.authToken = config.authToken.trim()
+    } else if (baseChanged) {
+      // Never carry a bearer token over to a different gateway URL or origin.
+      this.authToken = ''
     }
-    this.sttModel = config.sttModel && config.sttModel.trim() ? config.sttModel.trim() : DEFAULT_STT_MODEL
-    this.ttsModel = config.ttsModel && config.ttsModel.trim() ? config.ttsModel.trim() : DEFAULT_TTS_MODEL
-    this.ttsVoice = config.ttsVoice && config.ttsVoice.trim() ? config.ttsVoice.trim() : DEFAULT_TTS_VOICE
-    this.ttsFormat = config.ttsFormat && config.ttsFormat.trim() ? config.ttsFormat.trim() : DEFAULT_TTS_FORMAT
-    this.language = config.language ? config.language.trim() : ''
+
+    this.sttModel = typeof config.sttModel === 'string' && config.sttModel.trim() ? config.sttModel.trim() : DEFAULT_STT_MODEL
+    this.ttsModel = typeof config.ttsModel === 'string' && config.ttsModel.trim() ? config.ttsModel.trim() : DEFAULT_TTS_MODEL
+    this.ttsVoice = typeof config.ttsVoice === 'string' && config.ttsVoice.trim() ? config.ttsVoice.trim() : DEFAULT_TTS_VOICE
+    this.ttsFormat = typeof config.ttsFormat === 'string' && config.ttsFormat.trim() ? config.ttsFormat.trim() : DEFAULT_TTS_FORMAT
+    this.language = typeof config.language === 'string' ? config.language.trim() : ''
     hilog.info(
       LOG_DOMAIN,
       LOG_TAG,
@@ -147,18 +135,8 @@ export class VoiceGatewayClient {
     return JSON.stringify(result)
   }
 
-  private readHeaderValue(header: Object, key: string): string {
-    try {
-      const serialized = JSON.stringify(header)
-      const pattern = new RegExp(`"${key}"\\s*:\\s*"([^"]*)"`, 'i')
-      const match = serialized.match(pattern)
-      if (match && match.length >= 2) {
-        return match[1]
-      }
-    } catch {
-      // Ignore non-serializable header objects.
-    }
-    return ''
+  private readHeaderValue(header: Object): string {
+    return readHeaderCaseInsensitive(header, 'content-type')
   }
 
   async transcribeWav(wavBuffer: ArrayBuffer): Promise<string> {
@@ -169,7 +147,7 @@ export class VoiceGatewayClient {
       throw new Error('音频片段为空')
     }
 
-    const endpoint = `${this.baseUrl}/v1/audio/transcriptions`
+    const endpoint = buildGatewayEndpoint(this.baseUrl, '/v1/audio/transcriptions')
     const formData: Array<http.MultiFormData> = [
       {
         name: 'file',
@@ -233,7 +211,7 @@ export class VoiceGatewayClient {
       throw new Error('播报文本为空')
     }
 
-    const endpoint = `${this.baseUrl}/v1/audio/speech`
+    const endpoint = buildGatewayEndpoint(this.baseUrl, '/v1/audio/speech')
     const payload: SpeechRequestPayload = {
       model: this.ttsModel,
       voice: this.ttsVoice,
@@ -260,7 +238,7 @@ export class VoiceGatewayClient {
         throw new Error('语音合成响应格式不是二进制音频')
       }
 
-      const contentType = this.readHeaderValue(response.header, 'content-type')
+      const contentType = this.readHeaderValue(response.header)
       return {
         buffer: response.result,
         contentType,
