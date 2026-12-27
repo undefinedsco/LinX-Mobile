@@ -11,6 +11,10 @@
     {
       "name": "EntryAbility_label",
       "value": "LinX"
+    },
+    {
+      "name": "microphone_permission_reason",
+      "value": "用于语音监听、按住说话与语音转写交互"
     }
   ]
 }
