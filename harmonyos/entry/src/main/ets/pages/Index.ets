@@ -16,6 +16,7 @@ import {
   formatVoiceModeLabel,
   formatVoiceRouteLabel,
   VoiceCaptureMode,
+  VoiceGatewayConfig,
   VoiceStatusSnapshot,
 } from '../voice/VoiceTypes'
 
@@ -80,6 +81,15 @@ struct Index {
   @State private voiceLastError: string = ''
   @State private voiceLastTranscript: string = ''
   @State private pttHolding: boolean = false
+  @State private voiceGatewayExpanded: boolean = false
+  @State private voiceGatewayConfigured: boolean = false
+  @State private voiceGatewayHasToken: boolean = false
+  // Strictly in-memory gateway inputs (never persisted to Preferences / AppStorage / logs).
+  @State private gatewayBaseUrlInput: string = ''
+  @State private gatewayTokenInput: string = ''
+  @State private gatewaySttModelInput: string = ''
+  @State private gatewayTtsModelInput: string = ''
+  @State private gatewayNotice: string = ''
   @StorageLink('pendingDeepLinkUrl') @Watch('onPendingDeepLinkChange') pendingDeepLinkUrl: string = ''
 
   aboutToAppear(): void {
@@ -92,6 +102,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.gatewayTokenInput = ''
     if (this.voiceBridge) {
       this.voiceBridge.release().catch(() => {})
       this.voiceBridge = null
@@ -115,6 +126,8 @@ struct Index {
     }
     this.voiceLastError = status.lastError
     this.voiceLastTranscript = status.lastTranscript
+    this.voiceGatewayConfigured = status.gatewayConfigured
+    this.voiceGatewayHasToken = status.hasAuthToken
   }
 
   private getVoicePillLabel(): string {
@@ -153,6 +166,162 @@ struct Index {
     this.voiceBridge.switchMode(mode).catch(() => {})
   }
 
+  private applyGatewayConfig(): void {
+    if (!this.voiceBridge) {
+      return
+    }
+    const baseUrl = this.gatewayBaseUrlInput.trim()
+    if (!baseUrl) {
+      this.gatewayNotice = '请输入网关 Base URL'
+      return
+    }
+    const config: VoiceGatewayConfig = {
+      baseUrl,
+    }
+    const token = this.gatewayTokenInput.trim()
+    if (token.length > 0) {
+      config.authToken = token
+    }
+    const sttModel = this.gatewaySttModelInput.trim()
+    if (sttModel.length > 0) {
+      config.sttModel = sttModel
+    }
+    const ttsModel = this.gatewayTtsModelInput.trim()
+    if (ttsModel.length > 0) {
+      config.ttsModel = ttsModel
+    }
+    const ok = this.voiceBridge.configureGateway(config)
+    if (ok) {
+      // Clear editable input immediately; token stays strictly in VoiceGatewayClient memory.
+      this.gatewayTokenInput = ''
+      this.gatewayNotice = '已应用（仅内存）'
+    } else {
+      this.gatewayNotice = '地址无效（需 https:// 或本机 http://）'
+    }
+  }
+
+  private clearGatewayToken(): void {
+    this.gatewayTokenInput = ''
+    if (this.voiceBridge) {
+      this.voiceBridge.clearGatewayAuth()
+    }
+    this.gatewayNotice = '已清除内存 Token'
+  }
+
+  @Builder
+  private buildGatewayConfigSection() {
+    Column({ space: 6 }) {
+      Row() {
+        Text('网关配置')
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor('#2B2621')
+        Blank()
+        Text(this.voiceGatewayConfigured ? (this.voiceGatewayHasToken ? '已配·有Token' : '已配置') : '未配置')
+          .fontSize(10)
+          .fontColor(this.voiceGatewayConfigured ? '#2E7D5B' : '#8A8177')
+          .margin({ right: 6 })
+        Text(this.voiceGatewayExpanded ? '收起' : '展开')
+          .fontSize(10)
+          .fontColor('#6E655B')
+      }
+      .width('100%')
+      .padding({ top: 4, bottom: 2 })
+      .onClick(() => {
+        this.voiceGatewayExpanded = !this.voiceGatewayExpanded
+      })
+
+      if (this.voiceGatewayExpanded) {
+        TextInput({ placeholder: 'Base URL (https://...)', text: this.gatewayBaseUrlInput })
+          .type(InputType.Normal)
+          .fontSize(11)
+          .height(30)
+          .width('100%')
+          .padding({ left: 8, right: 8 })
+          .backgroundColor('#FFFFFF')
+          .border({ width: 1, color: '#D8D0C2' })
+          .borderRadius(6)
+          .onChange((value: string) => {
+            this.gatewayBaseUrlInput = value
+          })
+
+        TextInput({ placeholder: this.voiceGatewayHasToken ? 'Bearer Token (已设，留空保持)' : 'Bearer Token (仅内存)', text: this.gatewayTokenInput })
+          .type(InputType.Password)
+          .fontSize(11)
+          .height(30)
+          .width('100%')
+          .padding({ left: 8, right: 8 })
+          .backgroundColor('#FFFFFF')
+          .border({ width: 1, color: '#D8D0C2' })
+          .borderRadius(6)
+          .onChange((value: string) => {
+            this.gatewayTokenInput = value
+          })
+
+        TextInput({ placeholder: 'STT 模型 (可选，默认 whisper-1)', text: this.gatewaySttModelInput })
+          .type(InputType.Normal)
+          .fontSize(11)
+          .height(30)
+          .width('100%')
+          .padding({ left: 8, right: 8 })
+          .backgroundColor('#FFFFFF')
+          .border({ width: 1, color: '#D8D0C2' })
+          .borderRadius(6)
+          .onChange((value: string) => {
+            this.gatewaySttModelInput = value
+          })
+
+        TextInput({ placeholder: 'TTS 模型 (可选，默认 tts-1)', text: this.gatewayTtsModelInput })
+          .type(InputType.Normal)
+          .fontSize(11)
+          .height(30)
+          .width('100%')
+          .padding({ left: 8, right: 8 })
+          .backgroundColor('#FFFFFF')
+          .border({ width: 1, color: '#D8D0C2' })
+          .borderRadius(6)
+          .onChange((value: string) => {
+            this.gatewayTtsModelInput = value
+          })
+
+        Row({ space: 6 }) {
+          Button('应用')
+            .fontSize(11)
+            .height(28)
+            .layoutWeight(1)
+            .fontColor('#FFFFFF')
+            .backgroundColor('#2B2621')
+            .borderRadius(6)
+            .onClick(() => {
+              this.applyGatewayConfig()
+            })
+
+          Button('清除 Token')
+            .fontSize(11)
+            .height(28)
+            .layoutWeight(1)
+            .fontColor('#2B2621')
+            .backgroundColor('#EFE9DD')
+            .borderRadius(6)
+            .onClick(() => {
+              this.clearGatewayToken()
+            })
+        }
+        .width('100%')
+
+        if (this.gatewayNotice) {
+          Text(this.gatewayNotice)
+            .fontSize(10)
+            .fontColor('#6E655B')
+            .width('100%')
+        }
+      }
+    }
+    .width('100%')
+    .padding({ top: 4 })
+    .border({ width: { top: 1 }, color: '#E2DACB' })
+  }
+
   @Builder
   private buildVoiceModeOption(mode: VoiceCaptureMode) {
     Button(formatVoiceModeLabel(mode))
@@ -171,7 +340,8 @@ struct Index {
   private buildVoiceOverlay() {
     Column({ space: 8 }) {
       if (this.voicePanelExpanded) {
-        Column({ space: 6 }) {
+        Scroll() {
+          Column({ space: 6 }) {
           Row() {
             Text('语音监听')
               .fontSize(13)
@@ -236,8 +406,14 @@ struct Index {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           }
+
+          this.buildGatewayConfigSection()
+          }
+          .width('100%')
         }
-        .width(196)
+        .scrollBar(BarState.Auto)
+        .width(this.voiceGatewayExpanded ? 236 : 196)
+        .constraintSize({ maxHeight: 420 })
         .padding(10)
         .backgroundColor('rgba(247, 244, 237, 0.96)')
         .border({ width: 1, color: '#D8D0C2' })

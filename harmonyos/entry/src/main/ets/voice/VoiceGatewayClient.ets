@@ -8,6 +8,7 @@ import {
   resolveAudioExtension,
 } from './VoiceGatewayUrl'
 import { readHeaderCaseInsensitive } from './VoiceHeaderLookup'
+import { buildGatewayRequestHeaders, formatGatewayHttpError } from './VoiceHardening'
 import { VoiceGatewayConfig } from './VoiceTypes'
 
 const LOG_DOMAIN = 0x0000
@@ -33,11 +34,6 @@ interface SpeechRequestPayload {
   voice: string
   input: string
   response_format: string
-}
-
-interface RequestHeaders {
-  'Content-Type': string
-  Authorization?: string
 }
 
 /**
@@ -114,16 +110,6 @@ export class VoiceGatewayClient {
     return this.authToken.length > 0
   }
 
-  private buildHeaders(contentType: string): RequestHeaders {
-    const headers: RequestHeaders = {
-      'Content-Type': contentType,
-    }
-    if (this.authToken.length > 0) {
-      headers.Authorization = `Bearer ${this.authToken}`
-    }
-    return headers
-  }
-
   private readTextResponse(result: string | Object | ArrayBuffer): string {
     if (typeof result === 'string') {
       return result
@@ -133,6 +119,14 @@ export class VoiceGatewayClient {
       return decoder.decodeToString(new Uint8Array(result))
     }
     return JSON.stringify(result)
+  }
+
+  private extractErrorBodyText(result: string | Object | ArrayBuffer): string {
+    try {
+      return this.readTextResponse(result)
+    } catch {
+      return ''
+    }
   }
 
   private readHeaderValue(header: Object): string {
@@ -173,7 +167,7 @@ export class VoiceGatewayClient {
     try {
       const response = await req.request(endpoint, {
         method: http.RequestMethod.POST,
-        header: this.buildHeaders('multipart/form-data'),
+        header: buildGatewayRequestHeaders(this.authToken, undefined, 'application/json'),
         multiFormDataList: formData,
         expectDataType: http.HttpDataType.STRING,
         connectTimeout: 10000,
@@ -181,7 +175,8 @@ export class VoiceGatewayClient {
       })
 
       if (response.responseCode < 200 || response.responseCode >= 300) {
-        throw new Error(`转写请求失败 (HTTP ${response.responseCode})`)
+        const errorBody = this.extractErrorBodyText(response.result)
+        throw new Error(formatGatewayHttpError('转写请求失败', response.responseCode, errorBody, this.authToken))
       }
 
       const bodyText = this.readTextResponse(response.result).trim()
@@ -223,7 +218,7 @@ export class VoiceGatewayClient {
     try {
       const response = await req.request(endpoint, {
         method: http.RequestMethod.POST,
-        header: this.buildHeaders('application/json'),
+        header: buildGatewayRequestHeaders(this.authToken, 'application/json'),
         extraData: JSON.stringify(payload),
         expectDataType: http.HttpDataType.ARRAY_BUFFER,
         connectTimeout: 10000,
@@ -231,7 +226,8 @@ export class VoiceGatewayClient {
       })
 
       if (response.responseCode < 200 || response.responseCode >= 300) {
-        throw new Error(`语音合成请求失败 (HTTP ${response.responseCode})`)
+        const errorBody = this.extractErrorBodyText(response.result)
+        throw new Error(formatGatewayHttpError('语音合成请求失败', response.responseCode, errorBody, this.authToken))
       }
 
       if (!(response.result instanceof ArrayBuffer)) {

@@ -10,6 +10,11 @@ import {
   VadEndReason,
 } from './LocalVad'
 import { VoiceGatewayClient } from './VoiceGatewayClient'
+import {
+  resolveAudioFrameAction,
+  shouldStopPushToTalkToIdle,
+  TranscriptSequenceGuard,
+} from './VoiceHardening'
 import { VoicePlaybackController } from './VoicePlaybackController'
 import {
   createEmptyRouteInfo,
@@ -95,6 +100,7 @@ export class VoiceBridge {
   private pttChunks: Int16Array[] = []
   private pttSamples: number = 0
   private pttStartedAtMs: number = 0
+  private transcriptGuard: TranscriptSequenceGuard = new TranscriptSequenceGuard()
 
   constructor(
     context: common.UIAbilityContext,
@@ -118,6 +124,7 @@ export class VoiceBridge {
         }
         this.emitEvent('playback', undefined, state.lastError || undefined)
       },
+      isCaptureActive: (): boolean => this.capturing || this.backgroundTaskActive || this.mode !== 'idle',
     })
 
     this.captureController = new AudioCaptureController(context, {
@@ -215,10 +222,11 @@ export class VoiceBridge {
 
   private handleAudioFrame(buffer: ArrayBuffer): void {
     const nowMs = Date.now()
-    if (this.mode === 'push_to_talk') {
-      if (!this.pttActive) {
-        return
-      }
+    const action = resolveAudioFrameAction(this.mode, this.desiredMode, this.pttActive, this.pttHeld)
+    if (action === 'drop') {
+      return
+    }
+    if (action === 'ptt') {
       const samples = pcm16BufferToInt16Array(buffer)
       if (samples.length === 0) {
         return
@@ -309,10 +317,15 @@ export class VoiceBridge {
       return
     }
 
+    const requestSeq = this.transcriptGuard.begin()
     this.gatewayClient
       .transcribeWav(wavBuffer)
       .then((text: string) => {
-        if (text) {
+        if (this.released) {
+          return
+        }
+        const isLatest = this.transcriptGuard.shouldApply(requestSeq)
+        if (isLatest && text) {
           this.lastTranscript = text
           this.lastError = ''
         }
@@ -331,8 +344,14 @@ export class VoiceBridge {
         this.emitEvent('transcript', transcriptEvent)
       })
       .catch((err: Object) => {
+        if (this.released) {
+          return
+        }
         const message = err instanceof Error ? err.message : '转写失败'
-        this.lastError = message
+        const isLatest = this.transcriptGuard.shouldApply(requestSeq)
+        if (isLatest) {
+          this.lastError = message
+        }
         hilog.warn(LOG_DOMAIN, LOG_TAG, 'Transcription failed: %{public}s', message)
         const errorEvent: VoiceSegmentEvent = {
           id: event.id,
@@ -389,6 +408,9 @@ export class VoiceBridge {
       this.pttHeld = false
       // Immediately cancel any in-flight capture start so mic & background task cannot leak.
       this.captureController.stop().catch(() => {})
+    } else if (targetMode === 'push_to_talk') {
+      // Immediately reset VAD so frames cannot trigger speech detection during async mode switch.
+      this.vad.reset()
     }
 
     const next = this.modeTransitionQueue.then(async (): Promise<boolean> => {
@@ -465,13 +487,20 @@ export class VoiceBridge {
     this.pttGeneration += 1
     const gen = this.pttGeneration
     this.pttHeld = true
-    this.pttActive = true
     this.pttChunks = []
     this.pttSamples = 0
     this.pttStartedAtMs = Date.now()
-    this.speechActive = true
+    this.vad.reset()
 
-    if (this.mode !== 'push_to_talk' || !this.capturing) {
+    const alreadyReady =
+      this.mode === 'push_to_talk' &&
+      this.desiredMode === 'push_to_talk' &&
+      this.capturing
+
+    if (!alreadyReady) {
+      // Wait for push_to_talk capture to become active before accepting PTT frames.
+      this.pttActive = false
+      this.speechActive = false
       this.switchMode('push_to_talk').then((started: boolean) => {
         if (this.released || !this.pttHeld || this.pttGeneration !== gen) {
           if (started && !this.pttHeld && !this.released) {
@@ -500,6 +529,8 @@ export class VoiceBridge {
         }
       })
     } else {
+      this.pttActive = true
+      this.speechActive = true
       this.emitEvent('vad')
     }
     return this.getStatusJson()
@@ -508,6 +539,7 @@ export class VoiceBridge {
   endPushToTalk(): string {
     this.pttGeneration += 1
     const wasHeld = this.pttHeld
+    const shouldStopToIdle = shouldStopPushToTalkToIdle(this.mode, this.desiredMode, wasHeld)
     this.pttHeld = false
     if (this.pttActive || this.pttSamples > 0) {
       this.finishPushToTalkSegment('manual_stop', Date.now())
@@ -517,7 +549,24 @@ export class VoiceBridge {
       this.speechActive = false
       this.emitEvent('vad')
     }
+    if (shouldStopToIdle) {
+      this.switchMode('idle').catch(() => {
+        // Errors are emitted through callbacks/status snapshot.
+      })
+    }
     return this.getStatusJson()
+  }
+
+  configureGateway(config: VoiceGatewayConfig): boolean {
+    const ok = this.gatewayClient.configure(config)
+    if (!ok) {
+      this.lastError = '语音网关地址无效（仅支持 https:// 或本机 loopback http://）'
+      this.emitEvent('error', undefined, this.lastError)
+      return false
+    }
+    this.lastError = ''
+    this.emitEvent('status')
+    return true
   }
 
   configureGatewayJson(configJson: string): string {
@@ -528,14 +577,7 @@ export class VoiceBridge {
     }
     try {
       const parsed = JSON.parse(configJson) as VoiceGatewayConfig
-      const ok = this.gatewayClient.configure(parsed)
-      if (!ok) {
-        this.lastError = '语音网关地址无效（仅支持 https:// 或本机 loopback http://）'
-        this.emitEvent('error', undefined, this.lastError)
-      } else {
-        this.lastError = ''
-        this.emitEvent('status')
-      }
+      this.configureGateway(parsed)
     } catch {
       this.lastError = '语音网关配置 JSON 解析失败'
       this.emitEvent('error', undefined, this.lastError)

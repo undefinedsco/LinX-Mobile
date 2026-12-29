@@ -1,5 +1,6 @@
 import { audio } from '@kit.AudioKit'
-import { common } from '@kit.AbilityKit'
+import { common, wantAgent } from '@kit.AbilityKit'
+import { backgroundTaskManager } from '@kit.BackgroundTasksKit'
 import { BusinessError } from '@kit.BasicServicesKit'
 import { fileIo } from '@kit.CoreFileKit'
 import { media } from '@kit.MediaKit'
@@ -11,6 +12,7 @@ const LOG_TAG = 'LinXVoicePlayback'
 
 export interface VoicePlaybackCallbacks {
   onStateChange: (state: VoicePlaybackState) => void
+  isCaptureActive?: () => boolean
 }
 
 /**
@@ -30,6 +32,7 @@ export class VoicePlaybackController {
   private playing: boolean = false
   private lastError: string = ''
   private playbackSeq: number = 0
+  private playbackBackgroundTaskActive: boolean = false
 
   constructor(context: common.UIAbilityContext, callbacks: VoicePlaybackCallbacks) {
     this.context = context
@@ -86,6 +89,74 @@ export class VoicePlaybackController {
     this.cleanupTempFileAt(path, fd)
   }
 
+  private isCaptureActive(): boolean {
+    if (this.callbacks.isCaptureActive) {
+      return this.callbacks.isCaptureActive()
+    }
+    return false
+  }
+
+  private async startPlaybackBackgroundTask(seq: number): Promise<void> {
+    if (this.playbackBackgroundTaskActive || this.playbackSeq !== seq || this.isCaptureActive()) {
+      return
+    }
+    try {
+      const info: wantAgent.WantAgentInfo = {
+        wants: [
+          {
+            bundleName: this.context.abilityInfo.bundleName,
+            abilityName: this.context.abilityInfo.name,
+          },
+        ],
+        operationType: wantAgent.OperationType.START_ABILITY,
+        requestCode: 0,
+        wantAgentFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG],
+      }
+      const agent = await wantAgent.getWantAgent(info)
+      if (this.playbackSeq !== seq || this.isCaptureActive()) {
+        return
+      }
+      await backgroundTaskManager.startBackgroundRunning(
+        this.context,
+        backgroundTaskManager.BackgroundMode.AUDIO_PLAYBACK,
+        agent,
+      )
+      if (this.playbackSeq !== seq) {
+        if (!this.isCaptureActive()) {
+          try {
+            await backgroundTaskManager.stopBackgroundRunning(this.context)
+          } catch {
+            // Best-effort cleanup.
+          }
+        }
+        this.playbackBackgroundTaskActive = false
+        return
+      }
+      this.playbackBackgroundTaskActive = true
+      hilog.info(LOG_DOMAIN, LOG_TAG, 'Background AUDIO_PLAYBACK task started')
+    } catch (err) {
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'Playback background task start skipped: %{public}s', this.describeError(err))
+      this.playbackBackgroundTaskActive = false
+    }
+  }
+
+  private async stopPlaybackBackgroundTask(): Promise<void> {
+    if (!this.playbackBackgroundTaskActive) {
+      return
+    }
+    this.playbackBackgroundTaskActive = false
+    // Do not tear down the ability's shared continuous task slot if capture is now active.
+    if (this.isCaptureActive()) {
+      return
+    }
+    try {
+      await backgroundTaskManager.stopBackgroundRunning(this.context)
+      hilog.info(LOG_DOMAIN, LOG_TAG, 'Background AUDIO_PLAYBACK task stopped')
+    } catch (err) {
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'Playback background task stop skipped: %{public}s', this.describeError(err))
+    }
+  }
+
   private async releasePlayer(): Promise<void> {
     const existing = this.player
     this.player = null
@@ -102,6 +173,7 @@ export class VoicePlaybackController {
       }
     }
     this.cleanupTempFile()
+    await this.stopPlaybackBackgroundTask()
   }
 
   async playBuffer(
@@ -197,15 +269,20 @@ export class VoicePlaybackController {
             this.releasePlayer().catch(() => {})
           })
         } else if (state === 'prepared') {
-          player.play().catch((err: Object) => {
-            if (this.player !== player) {
+          this.startPlaybackBackgroundTask(seq).then(() => {
+            if (this.player !== player || this.playbackSeq !== seq) {
               return
             }
-            hilog.error(LOG_DOMAIN, LOG_TAG, 'AVPlayer play failed: %{public}s', this.describeError(err))
-            this.playing = false
-            this.lastError = 'TTS 启动播放失败'
-            this.emitState()
-            this.releasePlayer().catch(() => {})
+            player.play().catch((err: Object) => {
+              if (this.player !== player) {
+                return
+              }
+              hilog.error(LOG_DOMAIN, LOG_TAG, 'AVPlayer play failed: %{public}s', this.describeError(err))
+              this.playing = false
+              this.lastError = 'TTS 启动播放失败'
+              this.emitState()
+              this.releasePlayer().catch(() => {})
+            })
           })
         } else if (state === 'playing') {
           this.playing = true
@@ -215,6 +292,8 @@ export class VoicePlaybackController {
           this.emitState()
           if (state === 'completed') {
             this.releasePlayer().catch(() => {})
+          } else {
+            this.stopPlaybackBackgroundTask().catch(() => {})
           }
         } else if (state === 'error') {
           this.playing = false
@@ -243,13 +322,6 @@ export class VoicePlaybackController {
       player.fdSrc = fdSrc
       return true
     } catch (err) {
-      if (writeFd >= 0) {
-        try {
-          fileIo.closeSync(writeFd)
-        } catch {
-          // Ignore close error on error path.
-        }
-      }
       if (this.playbackSeq === seq) {
         this.lastError = `TTS 播放启动失败: ${this.describeError(err)}`
         this.playing = false
@@ -267,6 +339,17 @@ export class VoicePlaybackController {
         this.cleanupTempFileAt(tempPath, readFd)
       }
       return false
+    } finally {
+      if (writeFd >= 0) {
+        try {
+          fileIo.closeSync(writeFd)
+        } catch {
+          // Ignore close error on write fd.
+        }
+      }
+      if (this.playbackSeq !== seq && !this.playing) {
+        await this.stopPlaybackBackgroundTask()
+      }
     }
   }
 

@@ -75,6 +75,8 @@ export class AudioCaptureController {
   private backgroundTaskActive: boolean = false
   private routeInfo: VoiceRouteInfo = createEmptyRouteInfo()
   private transitionEpoch: number = 0
+  private communicationDeviceHintApplied: boolean = false
+  private previousSpeakerCommActive: boolean = false
   private released: boolean = false
 
   constructor(context: common.UIAbilityContext, callbacks: AudioCaptureCallbacks) {
@@ -111,7 +113,13 @@ export class AudioCaptureController {
       const atManager = abilityAccessCtrl.createAtManager()
       const tokenId = this.context.applicationInfo.accessTokenId
       const status = atManager.checkAccessTokenSync(tokenId, MIC_PERMISSION)
-      this.permissionState = status === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED ? 'granted' : 'unknown'
+      if (status === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED) {
+        this.permissionState = 'granted'
+      } else if (status === abilityAccessCtrl.GrantStatus.PERMISSION_DENIED) {
+        this.permissionState = 'denied'
+      } else {
+        this.permissionState = 'unknown'
+      }
     } catch {
       this.permissionState = 'unknown'
     }
@@ -120,20 +128,24 @@ export class AudioCaptureController {
   }
 
   async ensureMicrophonePermission(): Promise<boolean> {
-    if (this.permissionState === 'granted') {
-      return true
-    }
     try {
       const atManager = abilityAccessCtrl.createAtManager()
       const tokenId = this.context.applicationInfo.accessTokenId
+      // Always re-check access token so revocations in system Settings are detected immediately.
       const current = atManager.checkAccessTokenSync(tokenId, MIC_PERMISSION)
       if (current === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED) {
         this.permissionState = 'granted'
         this.callbacks.onPermissionChange(this.permissionState)
         return true
       }
+      if (current === abilityAccessCtrl.GrantStatus.PERMISSION_DENIED) {
+        this.permissionState = 'denied'
+        this.callbacks.onPermissionChange(this.permissionState)
+      }
       const result = await atManager.requestPermissionsFromUser(this.context, [MIC_PERMISSION])
-      const granted = result.authResults.length > 0 && result.authResults[0] === 0
+      const granted =
+        result.authResults.length > 0 &&
+        result.authResults[0] === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED
       this.permissionState = granted ? 'granted' : 'denied'
       this.callbacks.onPermissionChange(this.permissionState)
       return granted
@@ -279,11 +291,37 @@ export class AudioCaptureController {
     }
     try {
       if (mode === 'earphone_continuous') {
+        if (!this.communicationDeviceHintApplied) {
+          try {
+            this.previousSpeakerCommActive = await this.routingManager.isCommunicationDeviceActive(
+              audio.CommunicationDeviceType.SPEAKER,
+            )
+          } catch {
+            this.previousSpeakerCommActive = false
+          }
+        }
         // Deactivate forced speaker so HarmonyOS routes VOICE_COMMUNICATION capture to BT SCO when available.
         await this.routingManager.setCommunicationDevice(audio.CommunicationDeviceType.SPEAKER, false)
+        this.communicationDeviceHintApplied = true
+      } else if (this.communicationDeviceHintApplied) {
+        await this.resetCommunicationDevice()
       }
     } catch (err) {
       hilog.warn(LOG_DOMAIN, LOG_TAG, 'Routing hint skipped: %{public}s', this.describeError(err))
+    }
+  }
+
+  private async resetCommunicationDevice(): Promise<void> {
+    if (!this.routingManager || !this.communicationDeviceHintApplied) {
+      return
+    }
+    const restoreSpeaker = this.previousSpeakerCommActive
+    this.communicationDeviceHintApplied = false
+    this.previousSpeakerCommActive = false
+    try {
+      await this.routingManager.setCommunicationDevice(audio.CommunicationDeviceType.SPEAKER, restoreSpeaker)
+    } catch (err) {
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'Communication device reset skipped: %{public}s', this.describeError(err))
     }
   }
 
@@ -348,6 +386,7 @@ export class AudioCaptureController {
       this.currentMode = mode
       await this.configureRoutingForMode(mode)
       if (this.transitionEpoch !== epoch || this.released) {
+        await this.resetCommunicationDevice()
         this.currentMode = 'idle'
         return false
       }
@@ -372,6 +411,7 @@ export class AudioCaptureController {
       if (this.transitionEpoch !== epoch || this.released) {
         await this.destroyCapturerInstance(capturer)
         localCapturer = null
+        await this.resetCommunicationDevice()
         this.currentMode = 'idle'
         return false
       }
@@ -392,6 +432,7 @@ export class AudioCaptureController {
         await this.destroyCapturerInstance(capturer)
         localCapturer = null
         await this.stopBackgroundTask()
+        await this.resetCommunicationDevice()
         this.currentMode = 'idle'
         return false
       }
@@ -401,6 +442,7 @@ export class AudioCaptureController {
       if (this.transitionEpoch !== epoch || this.released) {
         await this.teardownCapturer()
         await this.stopBackgroundTask()
+        await this.resetCommunicationDevice()
         this.currentMode = 'idle'
         return false
       }
@@ -420,6 +462,7 @@ export class AudioCaptureController {
         hilog.error(LOG_DOMAIN, LOG_TAG, '%{public}s', message)
         await this.teardownCapturer()
         await this.stopBackgroundTask()
+        await this.resetCommunicationDevice()
         this.currentMode = 'idle'
         this.callbacks.onError(message)
       }
@@ -441,6 +484,7 @@ export class AudioCaptureController {
     this.transitionEpoch += 1
     await this.teardownCapturer()
     await this.stopBackgroundTask()
+    await this.resetCommunicationDevice()
     this.currentMode = 'idle'
     if (!this.released) {
       this.refreshRouteInfo()
